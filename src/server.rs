@@ -27,7 +27,7 @@ use tracing::{debug, info, warn};
 const SERVER_NAME: &str = "mcp-http-server";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_REQUEST_BYTES: usize = 1_048_576;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(crate::pcli::PCLI2_TIMEOUT.as_secs() + 10);
 const THUMBNAIL_TTL: Duration = Duration::from_secs(24 * 60 * 60); // 24 hours
 
 pub async fn run_server(matches: &ArgMatches) -> Result<()> {

@@ -84,6 +84,13 @@ if [ "$1" = "asset" ] && [ "$2" = "thumbnail" ]; then
   printf '\211PNG\r\n\032\nmock' > "$out"
   exit 0
 fi
+if [ "$1" = "auth" ] && [ "$2" = "login" ]; then
+  [ "$PCLI2_CLIENT_SECRET" = "test-only-secret" ] || exit 3
+fi
+if [ "$1" = "sleep-test" ]; then
+  echo "$$" > "$2"
+  exec sleep 10
+fi
 for a in "$@"; do echo "$a"; done
 echo "ENV NO_INPUT=${PCLI2_NO_INPUT} NO_COLOR=${PCLI2_NO_COLOR} NO_UPDATE_CHECK=${PCLI2_NO_UPDATE_CHECK} ERROR_FORMAT=${PCLI2_ERROR_FORMAT} FORMAT=${PCLI2_FORMAT} SAFE_CSV=${PCLI2_SAFE_CSV}"
 exit 0
@@ -188,11 +195,12 @@ async fn jsonrpc_notification_returns_no_content() {
     };
     let response = handle_mcp(
         State(state),
-        Bytes::from(r#"{"jsonrpc":"2.0","method":"tools/list"}"#),
+        Bytes::from(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#),
     )
     .await
     .into_response();
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    assert!(to_bytes(response.into_body(), 1).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -851,4 +859,112 @@ async fn valid_token_is_allowed() {
     assert_eq!(response.status(), StatusCode::OK);
     let value = response_json(response).await;
     assert!(value["result"]["tools"].is_array());
+}
+
+#[tokio::test]
+async fn ping_echoes_id_with_empty_result() {
+    for id in [json!(0), json!("probe")] {
+        let request = json!({"jsonrpc":"2.0","id":id,"method":"ping"});
+        let response = authed_mcp(
+            State(read_only_state()),
+            HeaderMap::new(),
+            Bytes::from(request.to_string()),
+        )
+        .await;
+        assert_eq!(
+            response_json(response).await,
+            json!({"jsonrpc":"2.0","id":id,"result":{}})
+        );
+    }
+}
+
+#[tokio::test]
+async fn browser_origin_must_match_loopback_authority() {
+    for (origin, expected) in [
+        ("http://localhost:8080", StatusCode::OK),
+        ("http://localhost:8081", StatusCode::FORBIDDEN),
+        ("https://example.org", StatusCode::FORBIDDEN),
+        ("null", StatusCode::FORBIDDEN),
+    ] {
+        let mut headers = HeaderMap::new();
+        headers.insert("host", HeaderValue::from_static("localhost:8080"));
+        headers.insert("origin", HeaderValue::from_static(origin));
+        let response = authed_mcp(
+            State(read_only_state()),
+            headers,
+            Bytes::from(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#),
+        )
+        .await;
+        assert_eq!(response.status(), expected);
+    }
+}
+
+#[tokio::test]
+async fn read_only_discovery_hides_writes() {
+    let response = authed_mcp(
+        State(read_only_state()),
+        HeaderMap::new(),
+        Bytes::from(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#),
+    )
+    .await;
+    let result = response_json(response).await;
+    let tools = result["result"]["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|t| t["name"] == "pcli2_asset_list"));
+    assert!(
+        !tools
+            .iter()
+            .any(|t| t["name"] == "pcli2_asset_delete" || t["name"] == "pcli2_auth_login")
+    );
+}
+
+#[tokio::test]
+async fn login_keeps_secret_out_of_argv_with_flag_like_client_id() {
+    let _lock = test_env_lock().lock().await;
+    let script = make_mock_pcli2();
+    let _guard = EnvVarGuard::set(PCLI2_BIN_ENV, script.to_str().unwrap());
+    let result = call_tool(json!({"name":"pcli2_auth_login","arguments":{"client_id":"--client-secret","client_secret":"test-only-secret"}}),None).await.unwrap();
+    let text = result["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("--client-id\n--client-secret"));
+    assert!(!text.contains("test-only-secret"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cancelling_command_stops_child() {
+    use tokio::time::{Duration, sleep, timeout};
+    let _lock = test_env_lock().lock().await;
+    let script = make_mock_pcli2();
+    let _guard = EnvVarGuard::set(PCLI2_BIN_ENV, script.to_str().unwrap());
+    let path = script.with_extension("pid");
+    let task = tokio::spawn(run_pcli2_command(
+        vec!["sleep-test".into(), path.display().to_string()],
+        "sleep-test",
+    ));
+    let pid = timeout(Duration::from_secs(3), async {
+        loop {
+            if let Ok(s) = fs::read_to_string(&path)
+                && let Ok(pid) = s.trim().parse::<u32>()
+            {
+                break pid.to_string();
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    timeout(Duration::from_secs(3), async {
+        while std::process::Command::new("kill")
+            .args(["-0", &pid])
+            .output()
+            .unwrap()
+            .status
+            .success()
+        {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("child survived cancellation");
 }

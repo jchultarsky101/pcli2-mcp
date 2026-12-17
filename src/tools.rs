@@ -856,7 +856,7 @@ pub static TOOLS: &[ToolSpec] = &[
         &["auth", "login"],
         &[
             string("client_id", "--client-id", "OAuth2 client ID.").required(),
-            string("client_secret", "--client-secret", "OAuth2 client secret.").required(),
+            local("client_secret", "OAuth2 client secret.").required(),
         ],
         &[],
     ),
@@ -1722,7 +1722,7 @@ fn parse_bool(key: &str, value: &Value) -> Result<bool, String> {
     }
 }
 
-fn parse_string(key: &str, value: &Value) -> Result<String, String> {
+pub(crate) fn parse_string(key: &str, value: &Value) -> Result<String, String> {
     match value {
         Value::String(s) => Ok(s.clone()),
         Value::Number(n) => Ok(n.to_string()),
@@ -2109,14 +2109,7 @@ mod tests {
             (
                 "pcli2_auth_login",
                 json!({"client_id": "id", "client_secret": "sec"}),
-                v(&[
-                    "auth",
-                    "login",
-                    "--client-id",
-                    "id",
-                    "--client-secret",
-                    "sec",
-                ]),
+                v(&["auth", "login", "--client-id", "id"]),
             ),
             ("pcli2_auth_logout", json!({}), v(&["auth", "logout"])),
             (

@@ -6,6 +6,24 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
+### Added
+
+- MCP clients can send `ping` to check server responsiveness without starting PCLI2 or contacting Physna.
+
+### Changed
+
+- Accepted notifications now return HTTP 202 with an empty body.
+- Read-only servers advertise 57 tools and hide 28 tools that change Physna data, authentication or configuration. The full server still advertises 85 tools.
+- Clients that send an `Origin` header to `/mcp` must use a matching HTTP loopback origin and port. Native clients can omit the header.
+
+### Fixed
+
+- Cancelling a command now stops its PCLI2 child and pipe readers. Output limit errors interrupt execution immediately.
+- Login passes the client secret directly through the child environment, even when the client ID resembles a command-line flag.
+- Updated locked dependencies including bytes, anyhow and Tokio.
+
 ## [0.4.0] - 2026-10-31
 
 ### Added

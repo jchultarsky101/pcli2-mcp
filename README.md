@@ -183,7 +183,14 @@ pcli2-mcp serve --host 0.0.0.0 --token "$(openssl rand -hex 24)" --read-only
   when set, every `POST /mcp` request must send
   `Authorization: Bearer <TOKEN>` (compared in constant time); anything else gets
   `401`. When unset, the route is open — correct only for loopback.
-- **Read-only** (`--read-only`): refuse every tool that mutates Physna data, an
+- **MCP liveness** — Send `{"jsonrpc":"2.0","id":1,"method":"ping"}` to
+  `POST /mcp`. The response echoes the ID with an empty result object. This checks
+  the dispatcher without starting PCLI2 or contacting Physna. Accepted notifications
+  return HTTP 202 with an empty body.
+- **Browser access** — Requests to `/mcp` with an `Origin` header must match the
+  HTTP Host and port on `localhost`, `127.0.0.1` or `[::1]` over HTTP. Native
+  clients can omit Origin. Use bearer authentication for network access.
+- **Read-only** (`--read-only`): hide from discovery and refuse every tool that mutates Physna data, an
   authentication session, or local config state (`*_create`, `*_delete`, `*_move`,
   `*_set`, `*_clear`, `*_import`, `env use`, `tenant use`, `auth …`, …). The generic
   `pcli2_api` passthrough is limited to `GET`/`HEAD` with no request body. Refusals
