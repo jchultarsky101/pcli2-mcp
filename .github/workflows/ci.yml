@@ -53,6 +53,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/install.py rhysd/actionlint v1.7.12 actionlint_1.7.12_linux_amd64.tar.gz actionlint "$RUNNER_TEMP/bin"
       - run: actionlint
+      - name: Validate release configuration
+        run: python3 -c 'import tomllib; tomllib.load(open("dist-workspace.toml", "rb"))'
       - run: cargo fmt --all --check
       - run: rustfmt --edition 2024 --check tests/fixtures/mock.rs
       - run: cargo clippy --locked --all-targets -- -D warnings
