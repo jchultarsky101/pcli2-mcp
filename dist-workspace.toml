@@ -18,3 +18,7 @@ targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-
 # of `val`; `allow-dirty = ["ci"]` is the documented escape hatch that stops dist from
 # treating that hand-edit as a fatal CI drift.
 allow-dirty = ["ci"]
+
+# Override the retired macos-14 runner selected by cargo-dist 0.30.3.
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"
