@@ -15,7 +15,6 @@ use axum::{
     response::IntoResponse,
     routing::get,
 };
-use chrono::Utc;
 use clap::ArgMatches;
 use http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use std::io::IsTerminal;
@@ -148,12 +147,6 @@ pub async fn run_server(matches: &ArgMatches) -> Result<()> {
     info!("listening on http://{}", bind_addr);
     debug!("MCP server bound to {}", bind_addr);
     info!("Press Ctrl+C to stop the server");
-
-    // Log the server start time
-    info!(
-        "Server started at {}",
-        Utc::now().format("%Y-%m-%d %H:%M:%S UTC")
-    );
 
     axum::serve(
         tokio::net::TcpListener::bind(&bind_addr).await?,

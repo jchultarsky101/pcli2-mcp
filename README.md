@@ -21,7 +21,9 @@ Project links:
 - `pcli2`: https://github.com/jchultarsky101/pcli2
 - Hosted docs (Oranda): https://jchultarsky101.github.io/pcli2-mcp/
 
-**Status:** current with **pcli2 2.8** (tool table last synced to pcli2 2.8.1).
+**Status:** current with **pcli2 2.8** (tool table last synced to pcli2 2.8.2).
+
+See the [CI, live tests and release guide](docs/RELEASING.md) for verification and recovery.
 
 ## Architecture
 
@@ -63,7 +65,7 @@ flowchart LR
 
 ## Quick Start
 
-1. Install PCLI2 (version 2.0 or newer) and authenticate.
+1. Install PCLI2 (version 2.8.0 or newer) and authenticate.
    Follow the PCLI2 docs and make sure `pcli2` is on your `PATH`: https://jchultarsky101.github.io/pcli2/
    Set `PCLI2_BIN` to point at a specific binary if it is not on the `PATH`.
 2. Install `pcli2-mcp` (see Installation below).
@@ -136,7 +138,7 @@ The GitHub Pages workflow (`.github/workflows/docs.yml`) publishes the site from
 ## Features
 
 - MCP over HTTP (`/mcp`) with JSON-RPC 2.0
-- 85 MCP tools covering every pcli2 2.8 command: tenant, folder, asset, metadata, match/similarity, report, catalog, auth, config, environment, user, cache, a generic `api` passthrough, and doctor
+- 90 MCP tools covering PCLI2 2.8 operations: tenant, folder, asset, metadata, match/similarity, report, catalog, auth, config, environment, user, cache, a generic `api` passthrough, and doctor
 - Declarative tool table: one spec per pcli2 command drives both the advertised JSON schema and the argv, with argument validation (required, enums, numeric ranges) before pcli2 is spawned
 - pcli2 is always run non-interactively (`PCLI2_NO_INPUT`, `PCLI2_NO_COLOR`, `PCLI2_NO_UPDATE_CHECK`) with machine-readable errors (`PCLI2_ERROR_FORMAT=json`) rendered into tool error messages, `PCLI2_FORMAT=json` so every `--format` defaults to the machine-readable JSON that LLM clients consume, and `PCLI2_SAFE_CSV=1` so any CSV a tool emits is guarded against spreadsheet formula injection
 - **Self-correcting errors**: a pcli2 run that fails (bad input, a lookup miss, a non-zero exit) is returned to the model as `isError: true` tool content, so it can read the message and retry — only malformed JSON-RPC (bad JSON, unknown method) raises a JSON-RPC error
@@ -389,6 +391,11 @@ Notes:
 | `pcli2_tenant_use` | `pcli2 tenant use --name <name>` | `name` (or legacy `tenant_name`) |
 | `pcli2_tenant_clear` | `pcli2 tenant clear` | none |
 | `pcli2_tenant_metadata_list` | `pcli2 tenant metadata list` | none |
+| `pcli2_tenant_metadata_assets` | `pcli2 tenant metadata assets` | `name` |
+| `pcli2_tenant_metadata_coverage` | `pcli2 tenant metadata coverage` | none |
+| `pcli2_tenant_metadata_missing` | `pcli2 tenant metadata missing` | none |
+| `pcli2_tenant_metadata_rename` | `pcli2 tenant metadata rename` | `name`, `new_name` |
+| `pcli2_tenant_metadata_delete` | `pcli2 tenant metadata delete` | `name` (use `dry_run` first, `yes` to confirm) |
 | `pcli2_tenant_failures` | `pcli2 tenant failures` | none |
 | `pcli2_tenant_usage` | `pcli2 tenant usage` | none |
 | `pcli2_folder_list` | `pcli2 folder list` | none |
@@ -444,12 +451,12 @@ Notes:
 | `pcli2_config_validate` | `pcli2 config validate` | none |
 | `pcli2_config_export` | `pcli2 config export` | none |
 | `pcli2_config_import` | `pcli2 config import` | none |
-| `pcli2_environment_list` | `pcli2 env list` | none |
-| `pcli2_environment_get` | `pcli2 env get` | none |
-| `pcli2_environment_use` | `pcli2 env use --name <name>` | `name` |
-| `pcli2_environment_add` | `pcli2 env add --name <name> [--api-url ...] [--ui-url ...] [--auth-url ...]` | `name` |
-| `pcli2_environment_remove` | `pcli2 env remove --name <name>` | `name` |
-| `pcli2_environment_reset` | `pcli2 env reset` | none |
+| `pcli2_environment_list` | `pcli2 environment list` | none |
+| `pcli2_environment_get` | `pcli2 environment get` | none |
+| `pcli2_environment_use` | `pcli2 environment use --name <name>` | `name` |
+| `pcli2_environment_add` | `pcli2 environment add --name <name> [--api-url ...] [--ui-url ...] [--auth-url ...]` | `name` |
+| `pcli2_environment_remove` | `pcli2 environment remove --name <name>` | `name` |
+| `pcli2_environment_reset` | `pcli2 environment reset` | none |
 | `pcli2_user_list` | `pcli2 user list` | none |
 | `pcli2_user_get` | `pcli2 user get <user_id>` | `user_id` |
 | `pcli2_report_list` | `pcli2 report list` | none |

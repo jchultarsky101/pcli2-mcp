@@ -4,13 +4,19 @@
 //! and serve them via HTTP URLs, avoiding the need to transmit large
 //! base64-encoded images in MCP responses.
 
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tracing::{debug, info, warn};
+
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
 
 /// Default TTL for cached thumbnails
 pub const DEFAULT_TTL: Duration = Duration::from_secs(24 * 60 * 60); // 24 hours
@@ -133,7 +139,7 @@ impl ThumbnailCache {
 
         // Write the metadata
         let metadata = ThumbnailMetadata {
-            cached_at: Utc::now().timestamp_millis(),
+            cached_at: now_millis(),
             source: source.to_string(),
             content_hash: None,
         };
@@ -195,8 +201,8 @@ impl ThumbnailCache {
         match fs::read_to_string(&meta_path) {
             Ok(content) => {
                 if let Ok(metadata) = serde_json::from_str::<ThumbnailMetadata>(&content) {
-                    let now = Utc::now().timestamp_millis();
-                    let age_millis = now - metadata.cached_at;
+                    let now = now_millis();
+                    let age_millis = now.saturating_sub(metadata.cached_at);
                     let ttl_millis = self.config.ttl.as_millis() as i64;
                     age_millis > ttl_millis
                 } else {

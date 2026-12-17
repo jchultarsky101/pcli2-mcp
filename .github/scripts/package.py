@@ -32,6 +32,8 @@ def build(tag, target):
     manifest = json.loads(subprocess.check_output(command))
     if manifest["announcement_tag"] != tag:
         sys.exit("Unexpected version in release manifest")
+    if manifest["dist_version"] != version.lstrip("v"):
+        sys.exit("Unexpected cargo-dist version")
     output = Path("bundle")
     output.mkdir()
     if target:

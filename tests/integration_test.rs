@@ -482,6 +482,11 @@ async fn tools_list_advertises_new_pcli2_v2_tools() {
         "pcli2",
         "pcli2_doctor",
         "pcli2_tenant_metadata_list",
+        "pcli2_tenant_metadata_assets",
+        "pcli2_tenant_metadata_coverage",
+        "pcli2_tenant_metadata_missing",
+        "pcli2_tenant_metadata_rename",
+        "pcli2_tenant_metadata_delete",
         "pcli2_tenant_failures",
         "pcli2_tenant_usage",
         "pcli2_folder_list",
@@ -866,11 +871,30 @@ async fn read_only_discovery_hides_writes() {
     let result = response_json(response).await;
     let tools = result["result"]["tools"].as_array().unwrap();
     assert!(tools.iter().any(|t| t["name"] == "pcli2_asset_list"));
-    assert!(
-        !tools
-            .iter()
-            .any(|t| t["name"] == "pcli2_asset_delete" || t["name"] == "pcli2_auth_login")
-    );
+    for name in [
+        "pcli2_asset_delete",
+        "pcli2_auth_login",
+        "pcli2_asset_metadata_inference",
+        "pcli2_tenant_metadata_rename",
+        "pcli2_tenant_metadata_delete",
+    ] {
+        assert!(!tools.iter().any(|t| t["name"] == name));
+        let request = json!({"jsonrpc":"2.0", "id":1,"method":"tools/call","params":{"name":name, "arguments":{}}});
+        let response = authed_mcp(
+            State(read_only_state()),
+            HeaderMap::new(),
+            Bytes::from(request.to_string()),
+        )
+        .await;
+        let body = response_json(response).await;
+        assert_eq!(body["result"]["isError"], true);
+        assert!(
+            body["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("read-only")
+        );
+    }
 }
 
 #[tokio::test]

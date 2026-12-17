@@ -157,8 +157,7 @@ const METADATA: ArgSpec = flag(
 );
 const FORMAT_JC: ArgSpec =
     string("format", "--format", "Output format. Default json.").values(&["json", "csv"]);
-const FORMAT_JCT: ArgSpec =
-    string("format", "--format", "Output format. Default json.").values(&["json", "csv", "tree"]);
+const FORMAT_TREE: ArgSpec = FORMAT_JC.values(&["json", "csv", "tree", "table"]);
 const FORMAT_TABLE: ArgSpec = FORMAT_JC.values(&["json", "csv", "table"]);
 const FIELD_NAME: ArgSpec = string(
     "name",
@@ -535,7 +534,7 @@ pub static TOOLS: &[ToolSpec] = &[
             METADATA,
             HEADERS,
             PRETTY,
-            FORMAT_JCT,
+            FORMAT_TREE,
             FOLDER_UUID,
             FOLDER_PATH,
             RELOAD,
@@ -562,14 +561,14 @@ pub static TOOLS: &[ToolSpec] = &[
         "pcli2_tenant_list",
         "Lists all tenants visible to the current credentials (`pcli2 tenant list`).",
         &["tenant", "list"],
-        &[FORMAT_JC, PRETTY, HEADERS],
+        &[FORMAT_TABLE, PRETTY, HEADERS],
         &[],
     ),
     tool(
         "pcli2_tenant_get",
         "Shows the active tenant (`pcli2 tenant get`).",
         &["tenant", "get"],
-        &[FORMAT_JCT, PRETTY, HEADERS],
+        &[FORMAT_TREE, PRETTY, HEADERS],
         &[],
     ),
     tool(
@@ -586,7 +585,7 @@ pub static TOOLS: &[ToolSpec] = &[
                 "no-3d-data",
                 "missing-dependencies",
             ]),
-            FORMAT_JC,
+            FORMAT_TABLE,
             PRETTY,
             HEADERS,
         ],
@@ -600,7 +599,7 @@ pub static TOOLS: &[ToolSpec] = &[
             string("name", "--name", "Tenant short name, as shown by pcli2_tenant_list."),
             local("tenant_name", "Alias for `name` (kept for backward compatibility)."),
             flag("refresh", "--refresh", "Force refresh of cached tenant data from the API."),
-            FORMAT_JC,
+            FORMAT_TABLE,
             PRETTY,
             HEADERS,
         ],
@@ -617,7 +616,7 @@ pub static TOOLS: &[ToolSpec] = &[
         "pcli2_tenant_metadata_list",
         "Lists every metadata field registered in the tenant with its data type (`pcli2 tenant metadata list`). CSV output uses the ASSET_PATH,NAME,VALUE,TYPE layout accepted by pcli2_asset_metadata_create_batch.",
         &["tenant", "metadata", "list"],
-        &[TENANT, FORMAT_JCT, PRETTY, HEADERS],
+        &[TENANT, FORMAT_TREE, PRETTY, HEADERS],
         &[],
     ),
     tool(
@@ -659,14 +658,14 @@ pub static TOOLS: &[ToolSpec] = &[
         "pcli2_tenant_failures",
         "Lists recent processing failures for assets, reports and part-finder reports, newest first (`pcli2 tenant failures`). JSON output carries tenant-wide totals and the newest-failure time per kind; the `asset` row ID is what pcli2_asset_diagnose accepts.",
         &["tenant", "failures"],
-        &[TENANT, FAILURE_KIND, LIMIT_UNBOUNDED, FORMAT_JC, PRETTY, HEADERS],
+        &[TENANT, FAILURE_KIND, LIMIT_UNBOUNDED, FORMAT_TABLE, PRETTY, HEADERS],
         &[],
     ),
     tool(
         "pcli2_tenant_usage",
         "Reports how much the tenant used Physna over a period of UTC days: searches, compares, downloads, uploads, reports, active users and current asset counts (`pcli2 tenant usage`). Requires the tenant admin role. The window defaults to the last 30 days: pass `days` for a length ending at `to`, or use `from`/`to` for explicit bounds (these are mutually exclusive with `days`); set `daily` for one row per day.",
         &["tenant", "usage"],
-        &[TENANT, USAGE_FROM, USAGE_TO, USAGE_DAYS, USAGE_DAILY, FORMAT_JC, PRETTY, HEADERS],
+        &[TENANT, USAGE_FROM, USAGE_TO, USAGE_DAYS, USAGE_DAILY, FORMAT_TABLE, PRETTY, HEADERS],
         &[],
     ),
     // -- folder ---------------------------------------------------------------
@@ -674,14 +673,14 @@ pub static TOOLS: &[ToolSpec] = &[
         "pcli2_folder_list",
         "Lists folders (`pcli2 folder list`). Without a folder the whole hierarchy is listed; `format=tree` renders it as a tree.",
         &["folder", "list"],
-        &[TENANT, METADATA, HEADERS, PRETTY, FORMAT_JCT, FOLDER_UUID, FOLDER_PATH, RELOAD],
+        &[TENANT, METADATA, HEADERS, PRETTY, FORMAT_TREE, FOLDER_UUID, FOLDER_PATH, RELOAD],
         &[],
     ),
     tool(
         "pcli2_folder_get",
         "Gets folder details such as id, path and asset/folder counts (`pcli2 folder get`).",
         &["folder", "get"],
-        &[TENANT, FOLDER_UUID, FOLDER_PATH, METADATA, HEADERS, PRETTY, FORMAT_JCT],
+        &[TENANT, FOLDER_UUID, FOLDER_PATH, METADATA, HEADERS, PRETTY, FORMAT_TREE],
         FOLDER_UUID_OR_PATH,
     ),
     tool(
@@ -820,7 +819,7 @@ pub static TOOLS: &[ToolSpec] = &[
         "pcli2_folder_dependencies",
         "Gets dependencies for all assembly assets in one or more folders (`pcli2 folder dependencies`).",
         &["folder", "dependencies"],
-        &[TENANT, FOLDER_PATHS, HEADERS, METADATA, PRETTY, FORMAT_JCT, PROGRESS],
+        &[TENANT, FOLDER_PATHS, HEADERS, METADATA, PRETTY, FORMAT_TREE, PROGRESS],
         &[],
     ),
     tool(
@@ -913,7 +912,7 @@ pub static TOOLS: &[ToolSpec] = &[
         "pcli2_auth_get",
         "Returns the current access token (`pcli2 auth get`).",
         &["auth", "get"],
-        &[FORMAT_JC, PRETTY, HEADERS],
+        &[FORMAT_TABLE, PRETTY, HEADERS],
         &[],
     ),
     tool(
@@ -944,7 +943,7 @@ pub static TOOLS: &[ToolSpec] = &[
             METADATA,
             HEADERS,
             PRETTY,
-            FORMAT_JC,
+            FORMAT_TABLE,
         ],
         FOLDER_UUID_OR_PATH,
     ),
@@ -952,7 +951,7 @@ pub static TOOLS: &[ToolSpec] = &[
         "pcli2_asset_get",
         "Gets asset details (`pcli2 asset get`).",
         &["asset", "get"],
-        &[TENANT, UUID, PATH, HEADERS, METADATA, PRETTY, FORMAT_JC],
+        &[TENANT, UUID, PATH, HEADERS, METADATA, PRETTY, FORMAT_TABLE],
         UUID_OR_PATH,
     ),
     tool(
@@ -967,7 +966,7 @@ pub static TOOLS: &[ToolSpec] = &[
             METADATA,
             HEADERS,
             PRETTY,
-            FORMAT_JC,
+            FORMAT_TABLE,
             flag("override", "--override", "If the asset already exists, delete it and upload the new version in its place."),
             flag("restore_metadata", "--restore-metadata", "With `override`, preserve the existing asset's metadata and apply it to the new asset."),
             DRY_RUN,
@@ -987,7 +986,7 @@ pub static TOOLS: &[ToolSpec] = &[
             METADATA,
             HEADERS,
             PRETTY,
-            FORMAT_JC,
+            FORMAT_TABLE,
             integer("concurrent", "--concurrent", "Maximum number of concurrent uploads. Default 5."),
             PROGRESS,
             flag("skip_existing", "--skip-existing", "Skip files whose name already exists in the target folder, so an interrupted batch can be re-run."),
@@ -1019,7 +1018,7 @@ pub static TOOLS: &[ToolSpec] = &[
         "pcli2_asset_dependencies",
         "Gets the dependency tree of an assembly asset (`pcli2 asset dependencies`).",
         &["asset", "dependencies"],
-        &[TENANT, UUID, PATH, METADATA, HEADERS, PRETTY, FORMAT_JCT],
+        &[TENANT, UUID, PATH, METADATA, HEADERS, PRETTY, FORMAT_TREE],
         UUID_OR_PATH,
     ),
     tool(
@@ -1035,7 +1034,7 @@ pub static TOOLS: &[ToolSpec] = &[
             METADATA,
             HEADERS,
             PRETTY,
-            FORMAT_JCT,
+            FORMAT_TREE,
         ],
         REFERENCE_AND_CANDIDATE,
     ),
@@ -1043,28 +1042,28 @@ pub static TOOLS: &[ToolSpec] = &[
         "pcli2_asset_geometric_match",
         "Finds geometrically similar assets for a reference asset (`pcli2 asset geometric-match`).",
         &["asset", "geometric-match"],
-        &[TENANT, UUID, PATH, THRESHOLD, HEADERS, METADATA, PRETTY, FORMAT_JC],
+        &[TENANT, UUID, PATH, THRESHOLD, HEADERS, METADATA, PRETTY, FORMAT_TABLE],
         UUID_OR_PATH,
     ),
     tool(
         "pcli2_geometric_match",
         "Alias of pcli2_asset_geometric_match, kept for backward compatibility (`pcli2 asset geometric-match`).",
         &["asset", "geometric-match"],
-        &[TENANT, UUID, PATH, THRESHOLD, HEADERS, METADATA, PRETTY, FORMAT_JC],
+        &[TENANT, UUID, PATH, THRESHOLD, HEADERS, METADATA, PRETTY, FORMAT_TABLE],
         UUID_OR_PATH,
     ),
     tool(
         "pcli2_asset_part_match",
         "Finds assemblies or parts matching a reference asset using the part search algorithm (`pcli2 asset part-match`).",
         &["asset", "part-match"],
-        &[TENANT, UUID, PATH, THRESHOLD, HEADERS, METADATA, PRETTY, FORMAT_JC],
+        &[TENANT, UUID, PATH, THRESHOLD, HEADERS, METADATA, PRETTY, FORMAT_TABLE],
         UUID_OR_PATH,
     ),
     tool(
         "pcli2_asset_visual_match",
         "Finds visually similar assets for a reference asset (`pcli2 asset visual-match`).",
         &["asset", "visual-match"],
-        &[TENANT, UUID, PATH, LIMIT_100, SIZE_THRESHOLD, HEADERS, METADATA, PRETTY, FORMAT_JC],
+        &[TENANT, UUID, PATH, LIMIT_100, SIZE_THRESHOLD, HEADERS, METADATA, PRETTY, FORMAT_TABLE],
         UUID_OR_PATH,
     ),
     tool(
@@ -1079,7 +1078,7 @@ pub static TOOLS: &[ToolSpec] = &[
             HEADERS,
             METADATA,
             PRETTY,
-            FORMAT_JC,
+            FORMAT_TABLE,
         ],
         &[],
     ),
@@ -1095,7 +1094,7 @@ pub static TOOLS: &[ToolSpec] = &[
             CANDIDATE_PATH,
             HEADERS,
             PRETTY,
-            FORMAT_JC,
+            FORMAT_TABLE,
         ],
         REFERENCE_AND_CANDIDATE,
     ),
@@ -1140,21 +1139,21 @@ pub static TOOLS: &[ToolSpec] = &[
         "pcli2_asset_diagnose",
         "Explains why an asset failed to process, from the server's failure diagnostics (`pcli2 asset diagnose`). STATUS is `found` when the failure was located and `not-found` when it did not fail or has aged out; an `internal` kind carries a trace ID to quote to support.",
         &["asset", "diagnose"],
-        &[TENANT, UUID, PATH, FORMAT_JCT, HEADERS, PRETTY],
+        &[TENANT, UUID, PATH, FORMAT_TABLE, HEADERS, PRETTY],
         UUID_OR_PATH,
     ),
     tool(
         "pcli2_asset_counts",
         "Shows an asset health report for the tenant: counts by processing state, by file type, and assemblies vs parts (`pcli2 asset counts`).",
         &["asset", "counts"],
-        &[TENANT, METADATA, HEADERS, PRETTY, FORMAT_JC],
+        &[TENANT, METADATA, HEADERS, PRETTY, FORMAT_TABLE],
         &[],
     ),
     tool(
         "pcli2_asset_inventory",
         "Lists the complete inventory of every asset in the tenant (`pcli2 asset inventory`). Output can be very large.",
         &["asset", "inventory"],
-        &[TENANT, METADATA, HEADERS, PRETTY, FORMAT_JC],
+        &[TENANT, METADATA, HEADERS, PRETTY, FORMAT_TABLE],
         &[],
     ),
     tool(
@@ -1174,7 +1173,7 @@ pub static TOOLS: &[ToolSpec] = &[
         "pcli2_asset_metadata_get",
         "Gets the metadata fields of an asset (`pcli2 asset metadata get`).",
         &["asset", "metadata", "get"],
-        &[TENANT, UUID, PATH, FORMAT_JC, PRETTY, HEADERS, METADATA],
+        &[TENANT, UUID, PATH, FORMAT_TABLE, PRETTY, HEADERS, METADATA],
         UUID_OR_PATH,
     ),
     tool(
@@ -1201,7 +1200,7 @@ pub static TOOLS: &[ToolSpec] = &[
             UUID,
             PATH,
             string_list("name", "--name", "Metadata field name(s): a string, a comma-separated string, or an array of strings.").required(),
-            FORMAT_JC,
+            FORMAT_TABLE,
             YES,
         ],
         UUID_OR_PATH,
@@ -1213,6 +1212,7 @@ pub static TOOLS: &[ToolSpec] = &[
         &[
             TENANT,
             string("input", "--input", "CSV file with the metadata entries.").required(),
+            CONCURRENT.describe("Maximum simultaneous asset writes (1-10). Default 4."),
             string("csv_format", "--csv-format", "CSV layout. Default auto.").values(&["auto", "classic", "ui"]),
             PROGRESS,
             flag("delete_if_empty", "--delete-if-empty", "Delete a metadata field from the asset when the file has an empty value for it (by default empty values are skipped)."),
@@ -1231,7 +1231,7 @@ pub static TOOLS: &[ToolSpec] = &[
             string_list("name", "--name", "Metadata field name(s) to copy: a string, a comma-separated string, or an array of strings.").required(),
             THRESHOLD,
             flag("exclusive", "--exclusive", "Only apply to assets in the same parent folder as the reference asset."),
-            FORMAT_JC,
+            FORMAT_TABLE,
             HEADERS,
             PRETTY,
             YES,
@@ -1243,14 +1243,14 @@ pub static TOOLS: &[ToolSpec] = &[
         "pcli2_config_get",
         "Shows the pcli2 configuration (`pcli2 config get`).",
         &["config", "get"],
-        &[FORMAT_JCT, PRETTY, HEADERS],
+        &[FORMAT_TREE, PRETTY, HEADERS],
         &[],
     ),
     tool(
         "pcli2_config_get_path",
         "Shows the path of the pcli2 configuration file (`pcli2 config get path`).",
         &["config", "get", "path"],
-        &[FORMAT_JCT],
+        &[FORMAT_TREE],
         &[],
     ),
     tool(
@@ -1279,14 +1279,14 @@ pub static TOOLS: &[ToolSpec] = &[
         "pcli2_environment_list",
         "Lists all configured environments (`pcli2 environment list`).",
         &["environment", "list"],
-        &[FORMAT_JC, PRETTY, HEADERS],
+        &[FORMAT_TABLE, PRETTY, HEADERS],
         &[],
     ),
     tool(
         "pcli2_environment_get",
         "Gets environment details (`pcli2 environment get`). Defaults to the active environment.",
         &["environment", "get"],
-        &[ENV_NAME.describe("Environment name. Defaults to the active environment."), FORMAT_JC, PRETTY, HEADERS],
+        &[ENV_NAME.describe("Environment name. Defaults to the active environment."), FORMAT_TABLE, PRETTY, HEADERS],
         &[],
     ),
     tool(
@@ -1327,7 +1327,7 @@ pub static TOOLS: &[ToolSpec] = &[
         "pcli2_user_list",
         "Lists users in the current tenant (`pcli2 user list`).",
         &["user", "list"],
-        &[FORMAT_JCT, PRETTY, HEADERS],
+        &[TENANT, FORMAT_TABLE, PRETTY, HEADERS],
         &[],
     ),
     tool(
@@ -1335,8 +1335,9 @@ pub static TOOLS: &[ToolSpec] = &[
         "Gets details for a specific user (`pcli2 user get <user_id>`).",
         &["user", "get"],
         &[
+            TENANT,
             positional("user_id", "The ID of the user to retrieve.").required(),
-            FORMAT_JCT,
+            FORMAT_TABLE,
             PRETTY,
             HEADERS,
         ],
@@ -1347,14 +1348,14 @@ pub static TOOLS: &[ToolSpec] = &[
         "pcli2_report_list",
         "Lists the tenant's reports, newest first (`pcli2 report list`). Filter by report type and/or status.",
         &["report", "list"],
-        &[TENANT, REPORT_TYPE, REPORT_STATUS, LIMIT_UNBOUNDED, FORMAT_JC, PRETTY, HEADERS],
+        &[TENANT, REPORT_TYPE, REPORT_STATUS, LIMIT_UNBOUNDED, FORMAT_TABLE, PRETTY, HEADERS],
         &[],
     ),
     tool(
         "pcli2_report_get",
         "Shows one report's status, progress and settings (`pcli2 report get`).",
         &["report", "get"],
-        &[TENANT, REPORT_ID, FORMAT_JC, PRETTY, HEADERS],
+        &[TENANT, REPORT_ID, FORMAT_TABLE, PRETTY, HEADERS],
         &[],
     ),
     tool(
@@ -1368,7 +1369,7 @@ pub static TOOLS: &[ToolSpec] = &[
         "pcli2_report_diagnose",
         "Explains why a report failed, from the server's failure diagnostics (`pcli2 report diagnose`). STATUS is `found` when the failure was located, `not-found` otherwise.",
         &["report", "diagnose"],
-        &[TENANT, REPORT_ID, FORMAT_JC, PRETTY, HEADERS],
+        &[TENANT, REPORT_ID, FORMAT_TABLE, PRETTY, HEADERS],
         &[],
     ),
     tool(
@@ -1395,7 +1396,7 @@ pub static TOOLS: &[ToolSpec] = &[
             INCLUDE_HOME,
             REPORT_WAIT,
             POLL_INTERVAL,
-            FORMAT_JC,
+            FORMAT_TABLE,
             PRETTY,
             HEADERS,
         ],
@@ -1406,7 +1407,7 @@ pub static TOOLS: &[ToolSpec] = &[
         "pcli2_catalog_list",
         "Lists the catalogs you can search (`pcli2 catalog list`); only these are accepted by --in on the catalog match tools. A catalog is a tenant Physna makes searchable from others; a search never reaches another of your tenants.",
         &["catalog", "list"],
-        &[FORMAT_JCT, PRETTY, HEADERS],
+        &[FORMAT_TABLE, PRETTY, HEADERS],
         &[],
     ),
     tool(
@@ -1420,7 +1421,7 @@ pub static TOOLS: &[ToolSpec] = &[
             CATALOG_IN,
             LIMIT_100,
             THRESHOLD,
-            FORMAT_JCT,
+            FORMAT_TABLE,
             PRETTY,
             HEADERS,
         ],
@@ -1437,7 +1438,7 @@ pub static TOOLS: &[ToolSpec] = &[
             CATALOG_IN,
             LIMIT_100,
             THRESHOLD,
-            FORMAT_JCT,
+            FORMAT_TABLE,
             PRETTY,
             HEADERS,
         ],
@@ -1454,7 +1455,7 @@ pub static TOOLS: &[ToolSpec] = &[
             CATALOG_IN,
             LIMIT_100,
             SIZE_THRESHOLD,
-            FORMAT_JCT,
+            FORMAT_TABLE,
             PRETTY,
             HEADERS,
         ],
@@ -1520,6 +1521,7 @@ pub fn is_mutation(name: &str) -> bool {
             | "pcli2_asset_delete"
             | "pcli2_asset_metadata_create"
             | "pcli2_asset_metadata_create_batch"
+            | "pcli2_asset_metadata_inference"
             | "pcli2_asset_metadata_delete"
             | "pcli2_asset_move"
             | "pcli2_asset_reprocess"
@@ -2421,13 +2423,15 @@ mod tests {
             ),
             (
                 "pcli2_asset_metadata_create_batch",
-                json!({"input": "meta.csv", "csv_format": "ui", "progress": true, "delete_if_empty": true, "continue_on_error": true}),
+                json!({"input": "meta.csv", "concurrent": 3, "csv_format": "ui", "progress": true, "delete_if_empty": true, "continue_on_error": true}),
                 v(&[
                     "asset",
                     "metadata",
                     "create-batch",
                     "--input",
                     "meta.csv",
+                    "--concurrent",
+                    "3",
                     "--csv-format",
                     "ui",
                     "--progress",
@@ -2526,8 +2530,8 @@ mod tests {
             ),
             (
                 "pcli2_user_get",
-                json!({"user_id": "42", "pretty": true}),
-                v(&["user", "get", "42", "--pretty"]),
+                json!({"user_id": "42", "tenant": "test", "pretty": true}),
+                v(&["user", "get", "--tenant", "test", "42", "--pretty"]),
             ),
             (
                 "pcli2_cache_clear",
@@ -2967,6 +2971,16 @@ mod tests {
     }
 
     #[test]
+    fn tenant_metadata_filters_are_optional() {
+        assert_eq!(
+            ok("pcli2_tenant_metadata_missing", json!({})),
+            v(&["tenant", "metadata", "missing"])
+        );
+        assert!(err("pcli2_tenant_metadata_delete", json!({})).contains("name"));
+        assert!(err("pcli2_tenant_metadata_rename", json!({"name":"A"})).contains("new_name"));
+    }
+
+    #[test]
     fn test_missing_required() {
         assert!(err("pcli2_asset_text_match", json!({})).contains("'text'"));
         assert!(err("pcli2_asset_text_match", json!({"text": "  "})).contains("'text'"));
@@ -3219,6 +3233,7 @@ mod tests {
             "pcli2_asset_metadata_create",
             "pcli2_asset_metadata_create_batch",
             "pcli2_asset_metadata_delete",
+            "pcli2_asset_metadata_inference",
             "pcli2_folder_create",
             "pcli2_folder_delete",
             "pcli2_folder_rename",
