@@ -159,6 +159,13 @@ const FORMAT_JC: ArgSpec =
     string("format", "--format", "Output format. Default json.").values(&["json", "csv"]);
 const FORMAT_JCT: ArgSpec =
     string("format", "--format", "Output format. Default json.").values(&["json", "csv", "tree"]);
+const FORMAT_TABLE: ArgSpec = FORMAT_JC.values(&["json", "csv", "table"]);
+const FIELD_NAME: ArgSpec = string(
+    "name",
+    "--name",
+    "Exact metadata field name from tenant metadata list.",
+)
+.required();
 const YES: ArgSpec = flag(
     "yes",
     "--yes",
@@ -614,6 +621,41 @@ pub static TOOLS: &[ToolSpec] = &[
         &[],
     ),
     tool(
+        "pcli2_tenant_metadata_assets",
+        "Lists assets with a value for a specific metadata field.",
+        &["tenant", "metadata", "assets"],
+        &[TENANT, FIELD_NAME, LIMIT_UNBOUNDED, METADATA, HEADERS, PRETTY, FORMAT_TABLE],
+        &[],
+    ),
+    tool(
+        "pcli2_tenant_metadata_coverage",
+        "Counts assets with at least one metadata value across the tenant.",
+        &["tenant", "metadata", "coverage"],
+        &[TENANT, FORMAT_TABLE, PRETTY, HEADERS],
+        &[],
+    ),
+    tool(
+        "pcli2_tenant_metadata_missing",
+        "Lists assets without metadata, oldest first. Filter by folders or file extensions.",
+        &["tenant", "metadata", "missing"],
+        &[TENANT, string_list("folder_path", "--folder-path", "Optional folders to search, including subfolders."), string_list("extension", "--extension", "File extensions such as stl."), LIMIT_UNBOUNDED, METADATA, HEADERS, PRETTY, FORMAT_TABLE],
+        &[],
+    ),
+    tool(
+        "pcli2_tenant_metadata_rename",
+        "Renames a tenant-wide metadata field while retaining its values. Use dry_run to preview.",
+        &["tenant", "metadata", "rename"],
+        &[TENANT, FIELD_NAME, string("new_name", "--new-name", "New field name.").required(), DRY_RUN],
+        &[],
+    ),
+    tool(
+        "pcli2_tenant_metadata_delete",
+        "Deletes a tenant-wide metadata field. With force, removes its values from every asset. Preview with dry_run and confirm explicitly with yes.",
+        &["tenant", "metadata", "delete"],
+        &[TENANT, FIELD_NAME, flag("force", "--force", "Also erase all asset values for this field."), DRY_RUN, YES],
+        &[],
+    ),
+    tool(
         "pcli2_tenant_failures",
         "Lists recent processing failures for assets, reports and part-finder reports, newest first (`pcli2 tenant failures`). JSON output carries tenant-wide totals and the newest-failure time per kind; the `asset` row ID is what pcli2_asset_diagnose accepts.",
         &["tenant", "failures"],
@@ -1052,7 +1094,6 @@ pub static TOOLS: &[ToolSpec] = &[
             CANDIDATE_UUID,
             CANDIDATE_PATH,
             HEADERS,
-            METADATA,
             PRETTY,
             FORMAT_JC,
         ],
@@ -1236,29 +1277,29 @@ pub static TOOLS: &[ToolSpec] = &[
     // -- environment ------------------------------------------------------------
     tool(
         "pcli2_environment_list",
-        "Lists all configured environments (`pcli2 env list`).",
-        &["env", "list"],
+        "Lists all configured environments (`pcli2 environment list`).",
+        &["environment", "list"],
         &[FORMAT_JC, PRETTY, HEADERS],
         &[],
     ),
     tool(
         "pcli2_environment_get",
-        "Gets environment details (`pcli2 env get`). Defaults to the active environment.",
-        &["env", "get"],
+        "Gets environment details (`pcli2 environment get`). Defaults to the active environment.",
+        &["environment", "get"],
         &[ENV_NAME.describe("Environment name. Defaults to the active environment."), FORMAT_JC, PRETTY, HEADERS],
         &[],
     ),
     tool(
         "pcli2_environment_use",
-        "Switches the active environment (`pcli2 env use --name <name>`).",
-        &["env", "use"],
+        "Switches the active environment (`pcli2 environment use --name <name>`).",
+        &["environment", "use"],
         &[ENV_NAME.describe("Name of the environment to switch to.").required()],
         &[],
     ),
     tool(
         "pcli2_environment_add",
-        "Adds a new environment configuration (`pcli2 env add`).",
-        &["env", "add"],
+        "Adds a new environment configuration (`pcli2 environment add`).",
+        &["environment", "add"],
         &[
             ENV_NAME.describe("Name of the new environment.").required(),
             string("api_url", "--api-url", "API base URL, e.g. https://app-api.physna.com/v3."),
@@ -1269,15 +1310,15 @@ pub static TOOLS: &[ToolSpec] = &[
     ),
     tool(
         "pcli2_environment_remove",
-        "Removes an environment configuration (`pcli2 env remove --name <name>`).",
-        &["env", "remove"],
+        "Removes an environment configuration (`pcli2 environment remove --name <name>`).",
+        &["environment", "remove"],
         &[ENV_NAME.describe("Name of the environment to remove.").required(), YES],
         &[],
     ),
     tool(
         "pcli2_environment_reset",
-        "Resets all environment configurations to a blank state (`pcli2 env reset`).",
-        &["env", "reset"],
+        "Resets all environment configurations to a blank state (`pcli2 environment reset`).",
+        &["environment", "reset"],
         &[YES],
         &[],
     ),
@@ -1501,6 +1542,8 @@ pub fn is_mutation(name: &str) -> bool {
             | "pcli2_environment_remove"
             | "pcli2_environment_reset"
             | "pcli2_environment_use"
+            | "pcli2_tenant_metadata_rename"
+            | "pcli2_tenant_metadata_delete"
             | "pcli2_tenant_clear"
             | "pcli2_tenant_use"
     )
@@ -2438,23 +2481,23 @@ mod tests {
             (
                 "pcli2_environment_list",
                 json!({"headers": true}),
-                v(&["env", "list", "--headers"]),
+                v(&["environment", "list", "--headers"]),
             ),
             (
                 "pcli2_environment_get",
                 json!({"name": "shared"}),
-                v(&["env", "get", "--name", "shared"]),
+                v(&["environment", "get", "--name", "shared"]),
             ),
             (
                 "pcli2_environment_use",
                 json!({"name": "shared"}),
-                v(&["env", "use", "--name", "shared"]),
+                v(&["environment", "use", "--name", "shared"]),
             ),
             (
                 "pcli2_environment_add",
                 json!({"name": "e", "api_url": "https://api", "ui_url": "https://ui", "auth_url": "https://auth"}),
                 v(&[
-                    "env",
+                    "environment",
                     "add",
                     "--name",
                     "e",
@@ -2469,12 +2512,12 @@ mod tests {
             (
                 "pcli2_environment_remove",
                 json!({"name": "e", "yes": true}),
-                v(&["env", "remove", "--name", "e", "--yes"]),
+                v(&["environment", "remove", "--name", "e", "--yes"]),
             ),
             (
                 "pcli2_environment_reset",
                 json!({"yes": true}),
-                v(&["env", "reset", "--yes"]),
+                v(&["environment", "reset", "--yes"]),
             ),
             (
                 "pcli2_user_list",
@@ -2490,6 +2533,54 @@ mod tests {
                 "pcli2_cache_clear",
                 json!({"folder": true, "metadata": true, "tenant": true}),
                 v(&["cache", "clear", "--folder", "--metadata", "--tenant"]),
+            ),
+            (
+                "pcli2_tenant_metadata_assets",
+                json!({"name":"Color","limit":5}),
+                v(&[
+                    "tenant", "metadata", "assets", "--name", "Color", "--limit", "5",
+                ]),
+            ),
+            (
+                "pcli2_tenant_metadata_coverage",
+                json!({"format":"table"}),
+                v(&["tenant", "metadata", "coverage", "--format", "table"]),
+            ),
+            (
+                "pcli2_tenant_metadata_missing",
+                json!({"folder_path":["/A","/B"],"extension":"stl"}),
+                v(&[
+                    "tenant",
+                    "metadata",
+                    "missing",
+                    "--folder-path",
+                    "/A",
+                    "--folder-path",
+                    "/B",
+                    "--extension",
+                    "stl",
+                ]),
+            ),
+            (
+                "pcli2_tenant_metadata_rename",
+                json!({"name":"Color","new_name":"Colour","dry_run":true}),
+                v(&[
+                    "tenant",
+                    "metadata",
+                    "rename",
+                    "--name",
+                    "Color",
+                    "--new-name",
+                    "Colour",
+                    "--dry-run",
+                ]),
+            ),
+            (
+                "pcli2_tenant_metadata_delete",
+                json!({"name":"Color","force":true,"yes":true}),
+                v(&[
+                    "tenant", "metadata", "delete", "--name", "Color", "--force", "--yes",
+                ]),
             ),
             (
                 "pcli2_tenant_failures",
@@ -3142,6 +3233,8 @@ mod tests {
             "pcli2_auth_clear_token",
             "pcli2_tenant_use",
             "pcli2_tenant_clear",
+            "pcli2_tenant_metadata_delete",
+            "pcli2_tenant_metadata_rename",
             "pcli2_environment_add",
             "pcli2_environment_use",
             "pcli2_environment_remove",

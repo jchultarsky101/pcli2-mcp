@@ -9,12 +9,7 @@ use pcli2_mcp::{
     thumbnail::{ThumbnailCache, ThumbnailCacheConfig},
 };
 use serde_json::{Value, json};
-use std::{
-    fs,
-    path::PathBuf,
-    sync::OnceLock,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{path::PathBuf, sync::OnceLock};
 use tokio::sync::Mutex;
 
 struct EnvVarGuard {
@@ -49,61 +44,22 @@ fn test_env_lock() -> &'static Mutex<()> {
 }
 
 fn make_mock_pcli2() -> PathBuf {
-    let mut dir = std::env::temp_dir();
-    let pid = std::process::id();
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis();
-    dir.push(format!("pcli2-mcp-test-{}-{}", pid, ts));
-    fs::create_dir_all(&dir).expect("create temp dir");
-    let script_path = dir.join("pcli2");
-    let script = r#"#!/bin/sh
-# Mock pcli2: echoes its arguments one per line so tests can assert the argv,
-# plus the environment the server is expected to set.
-if [ "$PCLI2_TEST_FAIL" = "1" ]; then
-  echo '{"code":67,"kind":"fail","level":"ERROR","message":"forced test failure"}' >&2
-  exit 67
-fi
-if [ "$1" = "--version" ]; then
-  echo "pcli2 9.9.9"
-  exit 0
-fi
-if [ "$1" = "oops" ]; then
-  echo '{"code":67,"kind":"not_found","level":"ERROR","message":"mock failure"}' >&2
-  echo "partial stdout"
-  exit 67
-fi
-if [ "$1" = "asset" ] && [ "$2" = "thumbnail" ]; then
-  out=""
-  while [ $# -gt 0 ]; do
-    if [ "$1" = "--output" ]; then out="$2"; fi
-    shift
-  done
-  if [ -z "$out" ]; then echo "no --output" >&2; exit 2; fi
-  printf '\211PNG\r\n\032\nmock' > "$out"
-  exit 0
-fi
-if [ "$1" = "auth" ] && [ "$2" = "login" ]; then
-  [ "$PCLI2_CLIENT_SECRET" = "test-only-secret" ] || exit 3
-fi
-if [ "$1" = "sleep-test" ]; then
-  echo "$$" > "$2"
-  exec sleep 10
-fi
-for a in "$@"; do echo "$a"; done
-echo "ENV NO_INPUT=${PCLI2_NO_INPUT} NO_COLOR=${PCLI2_NO_COLOR} NO_UPDATE_CHECK=${PCLI2_NO_UPDATE_CHECK} ERROR_FORMAT=${PCLI2_ERROR_FORMAT} FORMAT=${PCLI2_FORMAT} SAFE_CSV=${PCLI2_SAFE_CSV}"
-exit 0
-"#;
-    fs::write(&script_path, script).expect("write mock pcli2");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = fs::metadata(&script_path).expect("metadata").permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&script_path, perms).expect("set permissions");
-    }
-    script_path
+    static MOCK: OnceLock<PathBuf> = OnceLock::new();
+    MOCK.get_or_init(|| {
+        let path = std::env::current_exe().unwrap().with_file_name(format!(
+            "mock-pcli2-{}{}",
+            std::process::id(),
+            std::env::consts::EXE_SUFFIX
+        ));
+        let status = std::process::Command::new("rustc")
+            .args(["--edition=2024", "tests/fixtures/mock.rs", "-o"])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        path
+    })
+    .clone()
 }
 
 #[tokio::test]
@@ -942,7 +898,7 @@ async fn cancelling_command_stops_child() {
     ));
     let pid = timeout(Duration::from_secs(3), async {
         loop {
-            if let Ok(s) = fs::read_to_string(&path)
+            if let Ok(s) = std::fs::read_to_string(&path)
                 && let Ok(pid) = s.trim().parse::<u32>()
             {
                 break pid.to_string();
