@@ -138,7 +138,7 @@ The GitHub Pages workflow (`.github/workflows/docs.yml`) publishes the site from
 ## Features
 
 - MCP over HTTP (`/mcp`) with JSON-RPC 2.0
-- 90 MCP tools covering PCLI2 2.8 operations: tenant, folder, asset, metadata, match/similarity, report, catalog, auth, config, environment, user, cache, a generic `api` passthrough, and doctor
+- 90 MCP tools covering PCLI2 operations: tenant, folder, asset, metadata, match/similarity, report, catalog, auth, config, environment, user, cache, a generic `api` passthrough, and doctor
 - Declarative tool table: one spec per pcli2 command drives both the advertised JSON schema and the argv, with argument validation (required, enums, numeric ranges) before pcli2 is spawned
 - pcli2 is always run non-interactively (`PCLI2_NO_INPUT`, `PCLI2_NO_COLOR`, `PCLI2_NO_UPDATE_CHECK`) with machine-readable errors (`PCLI2_ERROR_FORMAT=json`) rendered into tool error messages, `PCLI2_FORMAT=json` so every `--format` defaults to the machine-readable JSON that LLM clients consume, and `PCLI2_SAFE_CSV=1` so any CSV a tool emits is guarded against spreadsheet formula injection
 - **Self-correcting errors**: a pcli2 run that fails (bad input, a lookup miss, a non-zero exit) is returned to the model as `isError: true` tool content, so it can read the message and retry — only malformed JSON-RPC (bad JSON, unknown method) raises a JSON-RPC error
@@ -217,7 +217,7 @@ than surfacing as a pile of `isError` tool results:
   breaking release* has changed — something a bare version number cannot see.
 - **Surfaced two ways.** Always to the server log, and to the model via the
   `initialize` response's `instructions` field (protocol `2025-03-26`), e.g.
-  *"This MCP server wraps the pcli2 CLI v2.8.2. Supported: pcli2 meets the required
+  *"This MCP server wraps the pcli2 CLI v3.1.0. Supported: pcli2 meets the required
   2.8.0 … All 6 expected subcommand groups are present."*
 
 **Fail-closed only on a missing binary**: a missing or unexecutable pcli2 aborts the
@@ -369,6 +369,19 @@ Example `tools/call` (list assets under `/Julian` as CSV):
 }
 ```
 
+## New options in pcli2-mcp 0.6.0
+
+The minimum PCLI2 version is still 2.8.0. Check the CLI installed on the MCP server host with `pcli2 --version` before using these optional arguments.
+
+| Minimum PCLI2 | Tool | How to use it |
+|---|---|---|
+| 2.9.0 | `pcli2_asset_metadata_inference` | Set `dry_run` to `true` to preview changes. Inference is unavailable in read-only mode, even for previews. |
+| 3.0.0 | `pcli2_asset_metadata_inference` | Identify the reference asset by `uuid` or its exact, case-sensitive `path`. |
+| 3.0.0 | Folder dependencies, folder matching, tenant missing metadata and report creation | Pass `folder_uuid` instead of `folder_path`. Reports can also exclude subfolders with `exclude_folder_uuid`. |
+| 3.1.0 | `pcli2_asset_get` | Set `details` to `true` to request file size, part counts and available geometry. |
+| 3.1.0 | `pcli2_asset_create` and `pcli2_asset_create_batch` | Choose an existing `collection_id` or a tenant-specific `collection_key`. Only a key accepts `collection_name` and comma-separated `collection_tags` at creation. Collection availability depends on the Physna service. |
+| 3.1.0 | `pcli2_report_create` | Set `cross_folder_matches_only` to `true` and select at least two distinct folders. |
+
 ## Tools
 
 Notes:
@@ -411,10 +424,10 @@ Notes:
 | `pcli2_folder_download` | `pcli2 folder download` | `folder_uuid` or `folder_path` |
 | `pcli2_folder_upload` | `pcli2 folder upload` | `input`, plus `folder_uuid` or `folder_path` |
 | `pcli2_folder_thumbnail` | `pcli2 folder thumbnail` | `folder_uuid` or `folder_path` |
-| `pcli2_folder_dependencies` | `pcli2 folder dependencies` | `folder_path` |
-| `pcli2_folder_geometric_match` | `pcli2 folder geometric-match` | `folder_path` (optional `groups`, `format=xls`/`xlsx`) |
-| `pcli2_folder_part_match` | `pcli2 folder part-match` | `folder_path` |
-| `pcli2_folder_visual_match` | `pcli2 folder visual-match` | `folder_path` |
+| `pcli2_folder_dependencies` | `pcli2 folder dependencies` | `folder_path` or `folder_uuid` |
+| `pcli2_folder_geometric_match` | `pcli2 folder geometric-match` | `folder_path` or `folder_uuid` (optional `groups`, `format=xls`/`xlsx`) |
+| `pcli2_folder_part_match` | `pcli2 folder part-match` | `folder_path` or `folder_uuid` |
+| `pcli2_folder_visual_match` | `pcli2 folder visual-match` | `folder_path` or `folder_uuid` |
 | `pcli2_auth_login` | `pcli2 auth login` | `client_id`, `client_secret` |
 | `pcli2_auth_logout` | `pcli2 auth logout` | none |
 | `pcli2_auth_get` | `pcli2 auth get` | none |
@@ -445,7 +458,7 @@ Notes:
 | `pcli2_asset_metadata_create` | `pcli2 asset metadata create` | `name`, `value`, plus `uuid` or `path` |
 | `pcli2_asset_metadata_delete` | `pcli2 asset metadata delete` | `name`, plus `uuid` or `path` |
 | `pcli2_asset_metadata_create_batch` | `pcli2 asset metadata create-batch` | `input` |
-| `pcli2_asset_metadata_inference` | `pcli2 asset metadata inference` | `path`, `name` |
+| `pcli2_asset_metadata_inference` | `pcli2 asset metadata inference` | `name`, plus `path` or `uuid` |
 | `pcli2_config_get` | `pcli2 config get` | none |
 | `pcli2_config_get_path` | `pcli2 config get path` | none |
 | `pcli2_config_validate` | `pcli2 config validate` | none |
@@ -464,7 +477,7 @@ Notes:
 | `pcli2_report_download` | `pcli2 report download` | `id`, plus `format` (`csv`/`xlsx`/`table`) |
 | `pcli2_report_diagnose` | `pcli2 report diagnose` | `id` |
 | `pcli2_report_delete` | `pcli2 report delete` | `id` |
-| `pcli2_report_create` | `pcli2 report create` | `folder_path` (repeatable) |
+| `pcli2_report_create` | `pcli2 report create` | `folder_path` or `folder_uuid` (repeatable) |
 | `pcli2_catalog_list` | `pcli2 catalog list` | none |
 | `pcli2_catalog_geometric_match` | `pcli2 catalog geometric-match` | `uuid` or `path` |
 | `pcli2_catalog_part_match` | `pcli2 catalog part-match` | `uuid` or `path` |
@@ -577,7 +590,7 @@ Use the `pcli2_thumbnail_cache_cleanup` tool to remove expired thumbnails and fr
 
 Each example below is a `tools/call` request sent to `POST /mcp`. Output is JSON by default — read it, don't parse human text.
 
-**Run a duplication report and wait for it to finish:**
+**Compare parts across two folders and wait for the report (PCLI2 3.1+):**
 
 ```json
 {
@@ -589,6 +602,7 @@ Each example below is a `tools/call` request sent to `POST /mcp`. Output is JSON
     "arguments": {
       "name": "Q3 duplicate parts",
       "folder_path": ["/Production", "/Suppliers"],
+      "cross_folder_matches_only": true,
       "min_threshold": 90,
       "max_threshold": 100,
       "exclude_assemblies": true,
