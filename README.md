@@ -21,7 +21,7 @@ Project links:
 - `pcli2`: https://github.com/jchultarsky101/pcli2
 - Hosted docs (Oranda): https://jchultarsky101.github.io/pcli2-mcp/
 
-**Status:** current with **pcli2 2.8** (tool table last synced to pcli2 2.8.2).
+**CLI compatibility:** Requires pcli2 2.8.0 or newer. The tool table tracks 3.1.0. Use 2.9+ for inference previews, 3.0+ for UUID-based folder matching and 3.1+ for asset details, collection uploads and cross-folder reports.
 
 See the [CI, live tests and release guide](docs/RELEASING.md) for verification and recovery.
 

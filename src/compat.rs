@@ -26,7 +26,7 @@ use tokio::time::timeout;
 pub const MIN_SUPPORTED: (u32, u32, u32) = (2, 8, 0);
 
 /// The pcli2 versions this build was verified against (informational only).
-pub const TESTED_AGAINST: &str = "2.8.0 - 2.8.2";
+pub const TESTED_AGAINST: &str = "2.8.0 - 3.1.0";
 
 /// An optional environment variable that disables the startup check entirely.
 pub const DISABLE_ENV: &str = "PCLI2_MCP_NO_STARTUP_CHECK";

@@ -214,12 +214,33 @@ const FOLDER_PATH: ArgSpec = string(
     "Folder path, e.g. /Root/Child/Grandchild.",
 );
 const FOLDER_UUID_OR_PATH: &[&[&str]] = &[&["folder_uuid", "folder_path"]];
+const FOLDER_UUIDS: ArgSpec =
+    string_list("folder_uuid", "--folder-uuid", "Folder UUIDs (PCLI2 3.0+).");
+const COLLECTION_ID: ArgSpec = string(
+    "collection_id",
+    "--collection-id",
+    "Existing collection ID, instead of a collection key (PCLI2 3.1+).",
+);
+const COLLECTION_KEY: ArgSpec = string(
+    "collection_key",
+    "--collection-key",
+    "Tenant-specific key to create or reuse a collection (PCLI2 3.1+).",
+);
+const COLLECTION_NAME: ArgSpec = string(
+    "collection_name",
+    "--collection-name",
+    "Name on creation with collection_key (PCLI2 3.1+).",
+);
+const COLLECTION_TAGS: ArgSpec = string(
+    "collection_tags",
+    "--collection-tags",
+    "Comma-separated tags on creation with collection_key (PCLI2 3.1+).",
+);
 const FOLDER_PATHS: ArgSpec = string_list(
     "folder_path",
     "--folder-path",
     "Folder path(s) to process: a string, a comma-separated string, or an array of strings.",
-)
-.required();
+);
 
 const PARENT_FOLDER_UUID: ArgSpec = string(
     "parent_folder_uuid",
@@ -446,8 +467,7 @@ const REPORT_FOLDER_PATHS: ArgSpec = string_list(
     "folder_path",
     "--folder-path",
     "Folder to search, subfolders included, as a string, a comma-separated string, or an array. '/' means the root assets. Repeatable.",
-)
-.required();
+);
 /// `report create --exclude-folder-path` (repeatable): subfolders to leave out.
 const EXCLUDE_FOLDER_PATHS: ArgSpec = string_list(
     "exclude_folder_path",
@@ -637,7 +657,7 @@ pub static TOOLS: &[ToolSpec] = &[
         "pcli2_tenant_metadata_missing",
         "Lists assets without metadata, oldest first. Filter by folders or file extensions.",
         &["tenant", "metadata", "missing"],
-        &[TENANT, string_list("folder_path", "--folder-path", "Optional folders to search, including subfolders."), string_list("extension", "--extension", "File extensions such as stl."), LIMIT_UNBOUNDED, METADATA, HEADERS, PRETTY, FORMAT_TABLE],
+        &[TENANT, FOLDER_UUIDS, string_list("folder_path", "--folder-path", "Optional folders to search, including subfolders."), string_list("extension", "--extension", "File extensions such as stl."), LIMIT_UNBOUNDED, METADATA, HEADERS, PRETTY, FORMAT_TABLE],
         &[],
     ),
     tool(
@@ -819,8 +839,8 @@ pub static TOOLS: &[ToolSpec] = &[
         "pcli2_folder_dependencies",
         "Gets dependencies for all assembly assets in one or more folders (`pcli2 folder dependencies`).",
         &["folder", "dependencies"],
-        &[TENANT, FOLDER_PATHS, HEADERS, METADATA, PRETTY, FORMAT_TREE, PROGRESS],
-        &[],
+        &[TENANT, FOLDER_PATHS, FOLDER_UUIDS, HEADERS, METADATA, PRETTY, FORMAT_TREE, PROGRESS],
+        FOLDER_UUID_OR_PATH,
     ),
     tool(
         "pcli2_folder_geometric_match",
@@ -828,7 +848,7 @@ pub static TOOLS: &[ToolSpec] = &[
         &["folder", "geometric-match"],
         &[
             TENANT,
-            FOLDER_PATHS,
+            FOLDER_PATHS, FOLDER_UUIDS,
             RECURSIVE,
             THRESHOLD,
             EXCLUSIVE,
@@ -847,7 +867,7 @@ pub static TOOLS: &[ToolSpec] = &[
             CHECKPOINT,
             PROGRESS,
         ],
-        &[],
+        FOLDER_UUID_OR_PATH,
     ),
     tool(
         "pcli2_folder_part_match",
@@ -855,7 +875,7 @@ pub static TOOLS: &[ToolSpec] = &[
         &["folder", "part-match"],
         &[
             TENANT,
-            FOLDER_PATHS,
+            FOLDER_PATHS, FOLDER_UUIDS,
             RECURSIVE,
             THRESHOLD,
             EXCLUSIVE,
@@ -867,7 +887,7 @@ pub static TOOLS: &[ToolSpec] = &[
             CHECKPOINT,
             PROGRESS,
         ],
-        &[],
+        FOLDER_UUID_OR_PATH,
     ),
     tool(
         "pcli2_folder_visual_match",
@@ -875,7 +895,7 @@ pub static TOOLS: &[ToolSpec] = &[
         &["folder", "visual-match"],
         &[
             TENANT,
-            FOLDER_PATHS,
+            FOLDER_PATHS, FOLDER_UUIDS,
             LIMIT_100,
             SIZE_THRESHOLD,
             RECURSIVE,
@@ -888,7 +908,7 @@ pub static TOOLS: &[ToolSpec] = &[
             CHECKPOINT,
             PROGRESS,
         ],
-        &[],
+        FOLDER_UUID_OR_PATH,
     ),
     // -- auth -----------------------------------------------------------------
     tool(
@@ -951,7 +971,7 @@ pub static TOOLS: &[ToolSpec] = &[
         "pcli2_asset_get",
         "Gets asset details (`pcli2 asset get`).",
         &["asset", "get"],
-        &[TENANT, UUID, PATH, HEADERS, METADATA, PRETTY, FORMAT_TABLE],
+        &[TENANT, UUID, PATH, flag("details", "--details", "Request file size, part counts and geometry (PCLI2 3.1+)."), HEADERS, METADATA, PRETTY, FORMAT_TABLE],
         UUID_OR_PATH,
     ),
     tool(
@@ -963,6 +983,10 @@ pub static TOOLS: &[ToolSpec] = &[
             string("input", "--input", "Local file to upload.").required(),
             FOLDER_UUID,
             FOLDER_PATH,
+            COLLECTION_ID,
+            COLLECTION_KEY,
+            COLLECTION_NAME,
+            COLLECTION_TAGS,
             METADATA,
             HEADERS,
             PRETTY,
@@ -983,6 +1007,10 @@ pub static TOOLS: &[ToolSpec] = &[
             string("input", "--input", "Glob pattern or comma-separated list of files to upload, e.g. \"data/*.stl\" or \"a.stl,b.stl\".").required(),
             FOLDER_UUID,
             FOLDER_PATH,
+            COLLECTION_ID,
+            COLLECTION_KEY,
+            COLLECTION_NAME,
+            COLLECTION_TAGS,
             METADATA,
             HEADERS,
             PRETTY,
@@ -1227,7 +1255,9 @@ pub static TOOLS: &[ToolSpec] = &[
         &["asset", "metadata", "inference"],
         &[
             TENANT,
-            PATH.describe("Reference asset path, e.g. /Root/Folder/Asset.stl.").required(),
+            PATH.describe("Reference asset path, e.g. /Root/Folder/Asset.stl."),
+            UUID.describe("Reference asset UUID (PCLI2 3.0+)."),
+            DRY_RUN.describe("Preview changes without writing metadata (PCLI2 2.9+)."),
             string_list("name", "--name", "Metadata field name(s) to copy: a string, a comma-separated string, or an array of strings.").required(),
             THRESHOLD,
             flag("exclusive", "--exclusive", "Only apply to assets in the same parent folder as the reference asset."),
@@ -1236,7 +1266,7 @@ pub static TOOLS: &[ToolSpec] = &[
             PRETTY,
             YES,
         ],
-        &[],
+        UUID_OR_PATH,
     ),
     // -- config -----------------------------------------------------------------
     tool(
@@ -1388,8 +1418,10 @@ pub static TOOLS: &[ToolSpec] = &[
             string("name", "--name", "A name for the report."),
             MIN_THRESHOLD,
             MAX_THRESHOLD,
-            REPORT_FOLDER_PATHS,
+            REPORT_FOLDER_PATHS, FOLDER_UUIDS,
             EXCLUDE_FOLDER_PATHS,
+            string_list("exclude_folder_uuid", "--exclude-folder-uuid", "Subfolders to exclude by UUID (PCLI2 3.0+)."),
+            flag("cross_folder_matches_only", "--cross-folder-matches-only", "Require matches across at least two selected folders (PCLI2 3.1+)."),
             REPORT_EXTENSIONS,
             EXCLUDE_ASSEMBLIES,
             EXCLUDE_EXACT_DUPLICATES,
@@ -1400,7 +1432,7 @@ pub static TOOLS: &[ToolSpec] = &[
             PRETTY,
             HEADERS,
         ],
-        &[],
+        FOLDER_UUID_OR_PATH,
     ),
     // -- catalog ----------------------------------------------------------------
     tool(
@@ -2937,7 +2969,14 @@ mod tests {
         assert!(props["folder_path"]["oneOf"].is_array());
         assert_eq!(props["recursive"]["type"], "boolean");
         assert_eq!(props["groups"]["type"], "boolean");
-        assert_eq!(s["inputSchema"]["required"], json!(["folder_path"]));
+        assert!(props["folder_uuid"]["oneOf"].is_array());
+        assert_eq!(s["inputSchema"]["required"], json!([]));
+        assert!(
+            s["description"]
+                .as_str()
+                .unwrap()
+                .contains("'folder_uuid' or 'folder_path'")
+        );
 
         let s = schema(find_tool("pcli2_user_get").unwrap());
         assert_eq!(s["inputSchema"]["properties"]["user_id"]["type"], "string");
@@ -2968,6 +3007,57 @@ mod tests {
                 .unwrap()
                 .contains("'folder_uuid' or 'folder_path'")
         );
+    }
+
+    #[test]
+    fn newer_cli_options_are_forwarded() {
+        assert_eq!(
+            ok(
+                "pcli2_asset_metadata_inference",
+                json!({"uuid":"u","name":"part","dry_run":true})
+            ),
+            v(&[
+                "asset",
+                "metadata",
+                "inference",
+                "--uuid",
+                "u",
+                "--dry-run",
+                "--name",
+                "part"
+            ])
+        );
+        assert_eq!(
+            ok(
+                "pcli2_report_create",
+                json!({"folder_uuid":["a","b"],"exclude_folder_uuid":"c","cross_folder_matches_only":true})
+            ),
+            v(&[
+                "report",
+                "create",
+                "--folder-uuid",
+                "a",
+                "--folder-uuid",
+                "b",
+                "--exclude-folder-uuid",
+                "c",
+                "--cross-folder-matches-only"
+            ])
+        );
+        for name in ["pcli2_asset_create", "pcli2_asset_create_batch"] {
+            let args = ok(
+                name,
+                json!({"input":"a.stl","folder_path":"/A","collection_key":"k","collection_name":"Demo","collection_tags":"a,b"}),
+            );
+            assert!(args.ends_with(&v(&[
+                "--collection-key",
+                "k",
+                "--collection-name",
+                "Demo",
+                "--collection-tags",
+                "a,b"
+            ])));
+        }
     }
 
     #[test]

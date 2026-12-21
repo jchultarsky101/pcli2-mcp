@@ -6,6 +6,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+- Map PCLI2 2.9–3.1 options for inference previews, UUID selectors, asset details, collection uploads and cross-folder reports. The minimum CLI version remains 2.8.0.
+
 - Add tenant metadata assets, coverage, missing, rename and delete. Read-only mode blocks rename, deletion and asset metadata inference.
 - Use canonical environment commands, support tenant selection for user lookups and concurrency for metadata batches, and align output formats with PCLI2 2.8.2. Stop advertising the ignored similarity metadata flag.
 - Check the CLI command tree against PCLI2 2.8.0 and the latest release. Run portable tests on all four platforms.
