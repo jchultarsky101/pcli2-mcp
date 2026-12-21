@@ -34,7 +34,7 @@ The script checks the active scope, starts a temporary authenticated read-only s
 
 ## Releases
 
-1. Update Cargo.toml, Cargo.lock and CHANGELOG.md together. Commit the version change to main and wait for CI.
+1. Update Cargo.toml, Cargo.lock and CHANGELOG.md together. Merge the preparation PR into `develop` after all required checks pass. Open the release PR from `develop` to `main` and wait for CI before merging.
 2. In **Actions → Release**, select main, leave the tag blank and keep **Publish** off. Inspect the verified-release artifact. A dry run also runs on main and codex branches when release packaging inputs change.
 3. Push the matching annotated `vX.Y.Z` tag on a commit reachable from main. The workflow checks version agreement, runs CI against that commit and builds all four target archives. It verifies contents, individual and combined checksums, the manifest and the SPDX SBOM before the publication job can run.
 4. Verify a downloaded archive with `gh attestation verify FILE --repo jchultarsky101/pcli2-mcp`. From a directory containing the four archives, source tarball and sha256.sum, run `shasum -a 256 -c sha256.sum`.
