@@ -8,7 +8,7 @@ repository = "https://github.com/jchultarsky101/pcli2-mcp"
 [dependencies]
 anyhow = "1.0.100"
 axum = "0.7.9"
-base64 = "0.22.1"
+base64 = "0.23.1"
 clap = "4.5.55"
 http = "1.1"
 serde = { version = "1.0.228", features = ["derive"] }
