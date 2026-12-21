@@ -59,7 +59,30 @@ async fn cli_contract() {
             })
             .collect();
         for arg in spec.args.iter().filter(|a| !a.flag.is_empty()) {
-            if !flags.contains(&arg.flag) {
+            // Only the CLI-to-tool direction applies before an option was added.
+            let since = match (spec.name, arg.flag) {
+                ("pcli2_asset_metadata_inference", "--dry-run") => (2, 9, 0),
+                ("pcli2_asset_metadata_inference", "--uuid")
+                | (
+                    "pcli2_tenant_metadata_missing"
+                    | "pcli2_folder_dependencies"
+                    | "pcli2_folder_geometric_match"
+                    | "pcli2_folder_part_match"
+                    | "pcli2_folder_visual_match"
+                    | "pcli2_report_create",
+                    "--folder-uuid",
+                )
+                | ("pcli2_report_create", "--exclude-folder-uuid") => (3, 0, 0),
+                ("pcli2_asset_get", "--details")
+                | (
+                    "pcli2_asset_create" | "pcli2_asset_create_batch",
+                    "--collection-id" | "--collection-key" | "--collection-name"
+                    | "--collection-tags",
+                )
+                | ("pcli2_report_create", "--cross-folder-matches-only") => (3, 1, 0),
+                _ => compat::MIN_SUPPORTED,
+            };
+            if report.version.unwrap() >= since && !flags.contains(&arg.flag) {
                 errors.push(format!("{}: missing {}", spec.name, arg.flag));
             }
         }

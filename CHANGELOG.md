@@ -6,10 +6,24 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
-- Add tenant metadata assets, coverage, missing, rename and delete. Read-only mode blocks rename, deletion and asset metadata inference.
-- Use canonical environment commands, support tenant selection for user lookups and concurrency for metadata batches, and align output formats with PCLI2 2.8.2. Stop advertising the ignored similarity metadata flag.
-- Check the CLI command tree against PCLI2 2.8.0 and the latest release. Run portable tests on all four platforms.
-- Update dependencies and add automated auditing, release dry runs, tag recovery, archive validation, provenance and an SPDX SBOM.
+## [0.6.0] - 2026-12-21
+
+### Added
+
+- Five tenant metadata tools list assets, measure coverage, find missing values, rename fields and delete fields.
+- Preview metadata inference with `dry_run` on PCLI2 2.9+. PCLI2 3.0+ also accepts a reference asset UUID and folder UUIDs for matching, dependencies, missing metadata and reports.
+- With PCLI2 3.1+, request asset details, assign single or batch uploads to collections, and restrict duplication reports to matches across folders.
+
+### Changed
+
+- The minimum PCLI2 version remains 2.8.0. The CLI contract test checks the minimum and latest releases and accounts for when each option was introduced.
+- Use canonical environment commands, support tenant selection for user lookups and concurrency for metadata batches, and align output formats with PCLI2. Remove the ignored similarity metadata flag.
+- Verify releases on four platforms with dry runs, archive and checksum validation, provenance and an SPDX software bill of materials.
+
+### Security
+
+- Read-only mode blocks metadata inference, tenant metadata renames and field deletion.
+- Update dependencies to address RustSec advisories and run automated dependency audits.
 
 ## [0.5.0] - 2026-12-16
 
