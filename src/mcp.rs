@@ -138,6 +138,22 @@ pub async fn authed_mcp(
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Response {
+    // Native clients usually omit Origin. Browser requests must come from
+    // the same loopback authority, even when bearer auth is disabled.
+    let mut origins = headers.get_all(http::header::ORIGIN).iter();
+    if let Some(origin) = origins.next() {
+        let allowed = headers
+            .get(http::header::HOST)
+            .and_then(|h| h.to_str().ok())
+            .and_then(|h| h.parse::<http::uri::Authority>().ok())
+            .is_some_and(|host| {
+                matches!(host.host(), "localhost" | "127.0.0.1" | "[::1]")
+                    && origin.as_bytes() == format!("http://{host}").as_bytes()
+            });
+        if !allowed || origins.next().is_some() {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+    }
     let token = state.token.clone();
     if let Some(expected) = token {
         let provided = headers
@@ -187,10 +203,11 @@ pub async fn handle_mcp(State(state): State<AppState>, bytes: Bytes) -> impl Int
         }
     };
     if id.is_null() {
-        return StatusCode::OK.into_response();
+        return StatusCode::ACCEPTED.into_response();
     }
 
     match method {
+        "ping" => json_ok(id, json!({})).into_response(),
         "initialize" => {
             info!("🧩 initialize");
             let mut result = json!({
@@ -217,7 +234,10 @@ pub async fn handle_mcp(State(state): State<AppState>, bytes: Bytes) -> impl Int
         }
         "tools/list" => {
             info!("🔧 tools/list");
-            let tools = tool_list();
+            let mut tools = tool_list();
+            if state.read_only {
+                tools.retain(|tool| tool["name"].as_str().is_some_and(|name| !is_mutation(name)));
+            }
             let result = json!({ "tools": tools });
             json_ok(id, result).into_response()
         }

@@ -9,12 +9,7 @@ use pcli2_mcp::{
     thumbnail::{ThumbnailCache, ThumbnailCacheConfig},
 };
 use serde_json::{Value, json};
-use std::{
-    fs,
-    path::PathBuf,
-    sync::OnceLock,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{path::PathBuf, sync::OnceLock};
 use tokio::sync::Mutex;
 
 struct EnvVarGuard {
@@ -49,54 +44,22 @@ fn test_env_lock() -> &'static Mutex<()> {
 }
 
 fn make_mock_pcli2() -> PathBuf {
-    let mut dir = std::env::temp_dir();
-    let pid = std::process::id();
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis();
-    dir.push(format!("pcli2-mcp-test-{}-{}", pid, ts));
-    fs::create_dir_all(&dir).expect("create temp dir");
-    let script_path = dir.join("pcli2");
-    let script = r#"#!/bin/sh
-# Mock pcli2: echoes its arguments one per line so tests can assert the argv,
-# plus the environment the server is expected to set.
-if [ "$PCLI2_TEST_FAIL" = "1" ]; then
-  echo '{"code":67,"kind":"fail","level":"ERROR","message":"forced test failure"}' >&2
-  exit 67
-fi
-if [ "$1" = "--version" ]; then
-  echo "pcli2 9.9.9"
-  exit 0
-fi
-if [ "$1" = "oops" ]; then
-  echo '{"code":67,"kind":"not_found","level":"ERROR","message":"mock failure"}' >&2
-  echo "partial stdout"
-  exit 67
-fi
-if [ "$1" = "asset" ] && [ "$2" = "thumbnail" ]; then
-  out=""
-  while [ $# -gt 0 ]; do
-    if [ "$1" = "--output" ]; then out="$2"; fi
-    shift
-  done
-  if [ -z "$out" ]; then echo "no --output" >&2; exit 2; fi
-  printf '\211PNG\r\n\032\nmock' > "$out"
-  exit 0
-fi
-for a in "$@"; do echo "$a"; done
-echo "ENV NO_INPUT=${PCLI2_NO_INPUT} NO_COLOR=${PCLI2_NO_COLOR} NO_UPDATE_CHECK=${PCLI2_NO_UPDATE_CHECK} ERROR_FORMAT=${PCLI2_ERROR_FORMAT} FORMAT=${PCLI2_FORMAT} SAFE_CSV=${PCLI2_SAFE_CSV}"
-exit 0
-"#;
-    fs::write(&script_path, script).expect("write mock pcli2");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = fs::metadata(&script_path).expect("metadata").permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&script_path, perms).expect("set permissions");
-    }
-    script_path
+    static MOCK: OnceLock<PathBuf> = OnceLock::new();
+    MOCK.get_or_init(|| {
+        let path = std::env::current_exe().unwrap().with_file_name(format!(
+            "mock-pcli2-{}{}",
+            std::process::id(),
+            std::env::consts::EXE_SUFFIX
+        ));
+        let status = std::process::Command::new("rustc")
+            .args(["--edition=2024", "tests/fixtures/mock.rs", "-o"])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        path
+    })
+    .clone()
 }
 
 #[tokio::test]
@@ -188,11 +151,12 @@ async fn jsonrpc_notification_returns_no_content() {
     };
     let response = handle_mcp(
         State(state),
-        Bytes::from(r#"{"jsonrpc":"2.0","method":"tools/list"}"#),
+        Bytes::from(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#),
     )
     .await
     .into_response();
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    assert!(to_bytes(response.into_body(), 1).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -518,6 +482,11 @@ async fn tools_list_advertises_new_pcli2_v2_tools() {
         "pcli2",
         "pcli2_doctor",
         "pcli2_tenant_metadata_list",
+        "pcli2_tenant_metadata_assets",
+        "pcli2_tenant_metadata_coverage",
+        "pcli2_tenant_metadata_missing",
+        "pcli2_tenant_metadata_rename",
+        "pcli2_tenant_metadata_delete",
         "pcli2_tenant_failures",
         "pcli2_tenant_usage",
         "pcli2_folder_list",
@@ -851,4 +820,131 @@ async fn valid_token_is_allowed() {
     assert_eq!(response.status(), StatusCode::OK);
     let value = response_json(response).await;
     assert!(value["result"]["tools"].is_array());
+}
+
+#[tokio::test]
+async fn ping_echoes_id_with_empty_result() {
+    for id in [json!(0), json!("probe")] {
+        let request = json!({"jsonrpc":"2.0","id":id,"method":"ping"});
+        let response = authed_mcp(
+            State(read_only_state()),
+            HeaderMap::new(),
+            Bytes::from(request.to_string()),
+        )
+        .await;
+        assert_eq!(
+            response_json(response).await,
+            json!({"jsonrpc":"2.0","id":id,"result":{}})
+        );
+    }
+}
+
+#[tokio::test]
+async fn browser_origin_must_match_loopback_authority() {
+    for (origin, expected) in [
+        ("http://localhost:8080", StatusCode::OK),
+        ("http://localhost:8081", StatusCode::FORBIDDEN),
+        ("https://example.org", StatusCode::FORBIDDEN),
+        ("null", StatusCode::FORBIDDEN),
+    ] {
+        let mut headers = HeaderMap::new();
+        headers.insert("host", HeaderValue::from_static("localhost:8080"));
+        headers.insert("origin", HeaderValue::from_static(origin));
+        let response = authed_mcp(
+            State(read_only_state()),
+            headers,
+            Bytes::from(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#),
+        )
+        .await;
+        assert_eq!(response.status(), expected);
+    }
+}
+
+#[tokio::test]
+async fn read_only_discovery_hides_writes() {
+    let response = authed_mcp(
+        State(read_only_state()),
+        HeaderMap::new(),
+        Bytes::from(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#),
+    )
+    .await;
+    let result = response_json(response).await;
+    let tools = result["result"]["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|t| t["name"] == "pcli2_asset_list"));
+    for name in [
+        "pcli2_asset_delete",
+        "pcli2_auth_login",
+        "pcli2_asset_metadata_inference",
+        "pcli2_tenant_metadata_rename",
+        "pcli2_tenant_metadata_delete",
+    ] {
+        assert!(!tools.iter().any(|t| t["name"] == name));
+        let request = json!({"jsonrpc":"2.0", "id":1,"method":"tools/call","params":{"name":name, "arguments":{}}});
+        let response = authed_mcp(
+            State(read_only_state()),
+            HeaderMap::new(),
+            Bytes::from(request.to_string()),
+        )
+        .await;
+        let body = response_json(response).await;
+        assert_eq!(body["result"]["isError"], true);
+        assert!(
+            body["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("read-only")
+        );
+    }
+}
+
+#[tokio::test]
+async fn login_keeps_secret_out_of_argv_with_flag_like_client_id() {
+    let _lock = test_env_lock().lock().await;
+    let script = make_mock_pcli2();
+    let _guard = EnvVarGuard::set(PCLI2_BIN_ENV, script.to_str().unwrap());
+    let result = call_tool(json!({"name":"pcli2_auth_login","arguments":{"client_id":"--client-secret","client_secret":"test-only-secret"}}),None).await.unwrap();
+    let text = result["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("--client-id\n--client-secret"));
+    assert!(!text.contains("test-only-secret"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cancelling_command_stops_child() {
+    use tokio::time::{Duration, sleep, timeout};
+    let _lock = test_env_lock().lock().await;
+    let script = make_mock_pcli2();
+    let _guard = EnvVarGuard::set(PCLI2_BIN_ENV, script.to_str().unwrap());
+    let path = script.with_extension("pid");
+    let task = tokio::spawn(run_pcli2_command(
+        vec!["sleep-test".into(), path.display().to_string()],
+        "sleep-test",
+    ));
+    let pid = timeout(Duration::from_secs(3), async {
+        loop {
+            if let Ok(s) = std::fs::read_to_string(&path)
+                && let Ok(pid) = s.trim().parse::<u32>()
+            {
+                break pid.to_string();
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    timeout(Duration::from_secs(3), async {
+        while std::process::Command::new("kill")
+            .args(["-0", &pid])
+            .output()
+            .unwrap()
+            .status
+            .success()
+        {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("child survived cancellation");
 }

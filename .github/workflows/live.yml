@@ -1,0 +1,48 @@
+name: Live Physna check
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: github.ref == 'refs/heads/main'
+    environment: physna-read-only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PHYSNA_TEST_TENANT: ${{ vars.PHYSNA_TEST_TENANT }}
+      PHYSNA_TEST_FOLDER: ${{ vars.PHYSNA_TEST_FOLDER }}
+      PCLI2_NO_INPUT: '1'
+      PCLI2_NO_UPDATE_CHECK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check test scope
+        run: test -n "$PHYSNA_TEST_TENANT" && test -n "$PHYSNA_TEST_FOLDER"
+      - run: cargo build --release --locked
+      - name: Install verified PCLI2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/install.py jchultarsky101/pcli2 v2.8.2 pcli2-x86_64-unknown-linux-gnu.tar.xz pcli2 "$RUNNER_TEMP/bin"
+      - name: Configure the isolated runner
+        run: |
+          echo "PCLI2_CONFIG_DIR=$RUNNER_TEMP/physna" >> "$GITHUB_ENV"
+          echo "PCLI2_CACHE_DIR=$RUNNER_TEMP/physna/cache" >> "$GITHUB_ENV"
+      - name: Use shared environment
+        run: |
+          pcli2 environment add --name shared --api-url https://app-api.physna.com/v3 --ui-url https://app.physna.com/tenants --auth-url https://physna-app.auth.us-east-2.amazoncognito.com/oauth2/token
+          pcli2 environment use --name shared
+      - name: Authenticate read-only service account
+        env:
+          PCLI2_CLIENT_ID: ${{ secrets.PCLI2_CLIENT_ID }}
+          PCLI2_CLIENT_SECRET: ${{ secrets.PCLI2_CLIENT_SECRET }}
+        run: |
+          test -n "$PCLI2_CLIENT_ID" && test -n "$PCLI2_CLIENT_SECRET"
+          pcli2 auth login > /dev/null
+      - name: Compare folder and asset reads
+        run: |
+          pcli2 tenant use --name "$PHYSNA_TEST_TENANT" > /dev/null
+          python3 .github/scripts/live.py

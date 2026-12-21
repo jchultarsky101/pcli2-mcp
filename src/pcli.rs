@@ -174,7 +174,16 @@ fn label_for(spec: &ToolSpec) -> String {
 
 async fn run_spec(spec: &ToolSpec, args: &Value) -> Result<String, String> {
     let argv = build_args(spec, args)?;
-    run_pcli2_command(argv, &label_for(spec)).await
+    // Login credentials are local schema fields. Never infer them from
+    // flattened argv, where an argument value can look like a flag.
+    let mut env = Vec::new();
+    if spec.name == "pcli2_auth_login" {
+        env.push((
+            "PCLI2_CLIENT_SECRET",
+            crate::tools::parse_string("client_secret", &args["client_secret"])?,
+        ));
+    }
+    execute_command(argv, &label_for(spec), env).await
 }
 
 /// The original combined `pcli2` tool: `resource` picks folder or asset listing.
@@ -345,6 +354,14 @@ pub async fn run_pcli2_command(cmd_args: Vec<String>, label: &str) -> Result<Str
     // Forward credential secrets to the child via the environment and drop them
     // from argv, so they never reach a process list or the execution log below.
     let (cmd_args, secret_env) = forward_secrets(&cmd_args);
+    execute_command(cmd_args, label, secret_env).await
+}
+
+async fn execute_command(
+    cmd_args: Vec<String>,
+    label: &str,
+    secret_env: Vec<(&str, String)>,
+) -> Result<String, String> {
     let rendered = cmd_args
         .iter()
         .map(|arg| shell_escape_arg(arg))
@@ -353,6 +370,7 @@ pub async fn run_pcli2_command(cmd_args: Vec<String>, label: &str) -> Result<Str
     info!("▶ pcli2 {}", rendered);
     let mut command = tokio::process::Command::new(pcli2_executable());
     command
+        .kill_on_drop(true)
         .args(&cmd_args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -376,21 +394,19 @@ pub async fn run_pcli2_command(cmd_args: Vec<String>, label: &str) -> Result<Str
         .take()
         .ok_or_else(|| "Failed to capture pcli2 stderr".to_string())?;
 
-    let stdout_task = tokio::spawn(read_limited(stdout, MAX_PCLI2_OUTPUT_BYTES, "stdout"));
-    let stderr_task = tokio::spawn(read_limited(stderr, MAX_PCLI2_OUTPUT_BYTES, "stderr"));
-
+    // Keep pipe reads scoped to the request. A limit error must stop
+    // the process immediately, even if it has not exited yet.
     let output = tokio::time::timeout(PCLI2_TIMEOUT, async {
-        let status = child
-            .wait()
-            .await
-            .map_err(|err| format!("Failed waiting for pcli2: {}", err))?;
-        let stdout = stdout_task
-            .await
-            .map_err(|err| format!("Failed to read pcli2 stdout: {}", err))??;
-        let stderr = stderr_task
-            .await
-            .map_err(|err| format!("Failed to read pcli2 stderr: {}", err))??;
-        Ok((status, stdout, stderr))
+        tokio::try_join!(
+            async {
+                child
+                    .wait()
+                    .await
+                    .map_err(|err| format!("Failed waiting for pcli2: {err}"))
+            },
+            read_limited(stdout, MAX_PCLI2_OUTPUT_BYTES, "stdout"),
+            read_limited(stderr, MAX_PCLI2_OUTPUT_BYTES, "stderr"),
+        )
     })
     .await;
 

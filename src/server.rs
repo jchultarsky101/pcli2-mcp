@@ -15,7 +15,6 @@ use axum::{
     response::IntoResponse,
     routing::get,
 };
-use chrono::Utc;
 use clap::ArgMatches;
 use http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use std::io::IsTerminal;
@@ -27,7 +26,7 @@ use tracing::{debug, info, warn};
 const SERVER_NAME: &str = "mcp-http-server";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_REQUEST_BYTES: usize = 1_048_576;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(crate::pcli::PCLI2_TIMEOUT.as_secs() + 10);
 const THUMBNAIL_TTL: Duration = Duration::from_secs(24 * 60 * 60); // 24 hours
 
 pub async fn run_server(matches: &ArgMatches) -> Result<()> {
@@ -148,12 +147,6 @@ pub async fn run_server(matches: &ArgMatches) -> Result<()> {
     info!("listening on http://{}", bind_addr);
     debug!("MCP server bound to {}", bind_addr);
     info!("Press Ctrl+C to stop the server");
-
-    // Log the server start time
-    info!(
-        "Server started at {}",
-        Utc::now().format("%Y-%m-%d %H:%M:%S UTC")
-    );
 
     axum::serve(
         tokio::net::TcpListener::bind(&bind_addr).await?,

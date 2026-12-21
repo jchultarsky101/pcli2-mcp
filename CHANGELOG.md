@@ -6,6 +6,31 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+- Map PCLI2 2.9–3.1 options for inference previews, UUID selectors, asset details, collection uploads and cross-folder reports. The minimum CLI version remains 2.8.0.
+
+- Add tenant metadata assets, coverage, missing, rename and delete. Read-only mode blocks rename, deletion and asset metadata inference.
+- Use canonical environment commands, support tenant selection for user lookups and concurrency for metadata batches, and align output formats with PCLI2 2.8.2. Stop advertising the ignored similarity metadata flag.
+- Check the CLI command tree against PCLI2 2.8.0 and the latest release. Run portable tests on all four platforms.
+- Update dependencies and add automated auditing, release dry runs, tag recovery, archive validation, provenance and an SPDX SBOM.
+
+## [0.5.0] - 2026-12-16
+
+### Added
+
+- MCP clients can send `ping` to check server responsiveness without starting PCLI2 or contacting Physna.
+
+### Changed
+
+- Accepted notifications now return HTTP 202 with an empty body.
+- Read-only servers advertise 57 tools and hide 28 tools that change Physna data, authentication or configuration. The full server still advertises 85 tools.
+- Clients that send an `Origin` header to `/mcp` must use a matching HTTP loopback origin and port. Native clients can omit the header.
+
+### Fixed
+
+- Cancelling a command now stops its PCLI2 child and pipe readers. Output limit errors interrupt execution immediately.
+- Login passes the client secret directly through the child environment, even when the client ID resembles a command-line flag.
+- Updated locked dependencies including bytes, anyhow and Tokio.
+
 ## [0.4.0] - 2026-10-31
 
 ### Added
