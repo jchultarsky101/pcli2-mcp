@@ -20,7 +20,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/install.py axodotdev/oranda v0.6.5 oranda-x86_64-unknown-linux-gnu.tar.gz oranda "$RUNNER_TEMP/bin" sha256:2db065e8b06253526a81595b9312b8c4468ff42f3f9fbe50a6ff21a42d3516d1
       - run: oranda build
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         if: github.ref == 'refs/heads/main'
         with:
           path: public
