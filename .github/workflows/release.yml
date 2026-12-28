@@ -156,3 +156,17 @@ jobs:
         run: |
           test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$REVISION"
           gh release create "$TAG" --verify-tag --title "$TAG" --notes-file notes.md bundle/*
+
+  refresh-docs:
+    # Oranda reads published releases. A release created with GITHUB_TOKEN
+    # doesn't trigger a release event workflow, so dispatch Docs explicitly.
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Rebuild the Pages site from main after publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run docs.yml --ref main
