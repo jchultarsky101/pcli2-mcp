@@ -13,7 +13,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::io::{AsyncRead, AsyncReadExt};
-use tracing::info;
+use tracing::{debug, info};
 
 use crate::thumbnail::ThumbnailCache;
 use crate::tools::{TOOLS, ToolSpec, build_args, find_tool, schema};
@@ -110,21 +110,10 @@ pub async fn call_tool(
         .unwrap_or_else(|| json!({}));
 
     match name {
-        TOOL_LEGACY_LIST => text_result(run_legacy_list(args).await?),
+        TOOL_LEGACY_LIST => tool_result(run_legacy_list(args).await?),
         TOOL_ASSET_THUMBNAIL => {
-            let src = run_asset_thumbnail(args, thumbnail_cache).await?;
-            // `src` is either an HTTP URL served by this server or a data URI.
-            let html = format!(
-                r#"<!DOCTYPE html>
-<html>
-<head><title>Asset Thumbnail</title></head>
-<body>
-<img src="{}" alt="Asset Thumbnail" style="max-width: 100%; height: auto;">
-</body>
-</html>"#,
-                src
-            );
-            text_result(html)
+            let bytes = run_asset_thumbnail(args, thumbnail_cache).await?;
+            Ok(image_result(&bytes))
         }
         TOOL_THUMBNAIL_CACHE_CLEANUP => {
             let Some(cache) = thumbnail_cache else {
@@ -138,9 +127,39 @@ pub async fn call_tool(
         _ => {
             let spec = find_tool(name).ok_or_else(|| format!("Unknown tool '{}'", name))?;
             let args = normalize_args(spec, args);
-            text_result(run_spec(spec, &args).await?)
+            tool_result(run_spec(spec, &args).await?)
         }
     }
+}
+
+/// A text tool result. When the pcli2 output is valid JSON it is also exposed
+/// as `structuredContent`, so clients can consume it structurally, while the
+/// serialized JSON stays in the text content for compatibility.
+fn tool_result(text: String) -> Result<Value, String> {
+    let mut result = json!({
+        "content": [{
+            "type": "text",
+            "text": text
+        }]
+    });
+    // `text` was moved into the `json!` above; read it back out to parse.
+    if let Some(text) = result["content"][0]["text"].as_str()
+        && let Ok(parsed) = serde_json::from_str::<Value>(text)
+    {
+        result["structuredContent"] = parsed;
+    }
+    Ok(result)
+}
+
+/// Native MCP image content: the thumbnail as a base64 PNG `image` block.
+fn image_result(bytes: &[u8]) -> Value {
+    json!({
+        "content": [{
+            "type": "image",
+            "data": BASE64_STANDARD.encode(bytes),
+            "mimeType": "image/png"
+        }]
+    })
 }
 
 fn text_result(text: String) -> Result<Value, String> {
@@ -209,7 +228,7 @@ async fn run_legacy_list(args: Value) -> Result<String, String> {
 async fn run_asset_thumbnail(
     args: Value,
     thumbnail_cache: Option<&ThumbnailCache>,
-) -> Result<String, String> {
+) -> Result<Vec<u8>, String> {
     let spec = find_tool(TOOL_ASSET_THUMBNAIL).expect("thumbnail tool exists");
     let mut argv = build_args(spec, &args)?;
     let temp_path = temp_thumbnail_path()?;
@@ -228,25 +247,21 @@ async fn run_asset_thumbnail(
         return Err("Thumbnail output was not a valid PNG file.".to_string());
     }
 
-    let response_mode = args
-        .get("response_mode")
-        .and_then(|v| v.as_str())
-        .unwrap_or("url");
-    let as_data_url =
-        |bytes: &[u8]| format!("data:image/png;base64,{}", BASE64_STANDARD.encode(bytes));
-
-    match (response_mode, thumbnail_cache) {
-        ("data_url", _) | (_, None) => Ok(as_data_url(&bytes)),
-        (_, Some(cache)) => {
-            let source = args
-                .get("uuid")
-                .or_else(|| args.get("path"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("unknown");
-            let (_cache_key, url) = cache.save_thumbnail(source, &bytes)?;
-            Ok(url)
+    // Best-effort: also cache the thumbnail so the `/thumbnail/:cache_key` HTTP
+    // endpoint can serve it. The MCP response is native image content regardless,
+    // so a cache failure is logged, not fatal.
+    if let Some(cache) = thumbnail_cache {
+        let source = args
+            .get("uuid")
+            .or_else(|| args.get("path"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown");
+        if let Err(err) = cache.save_thumbnail(source, &bytes) {
+            debug!("thumbnail cache save failed: {}", err);
         }
     }
+
+    Ok(bytes)
 }
 
 fn temp_thumbnail_path() -> Result<PathBuf, String> {

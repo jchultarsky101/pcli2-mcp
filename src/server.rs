@@ -1,4 +1,5 @@
 use crate::AppState;
+use crate::Metrics;
 use crate::cli::{ARG_HOST, ARG_PORT, ARG_READ_ONLY, ARG_TOKEN, DEFAULT_HOST};
 use crate::compat;
 use crate::mcp::authed_mcp;
@@ -8,12 +9,12 @@ use anyhow::{Result, anyhow};
 use axum::body::Body;
 use axum::response::Response;
 use axum::{
-    BoxError, Router,
+    BoxError, Json, Router,
     error_handling::HandleErrorLayer,
     extract::{DefaultBodyLimit, Path, State},
     http::StatusCode,
     response::IntoResponse,
-    routing::get,
+    routing::{get, post},
 };
 use clap::ArgMatches;
 use http::header::{CACHE_CONTROL, CONTENT_TYPE};
@@ -120,11 +121,14 @@ pub async fn run_server(matches: &ArgMatches) -> Result<()> {
         token,
         read_only,
         pcli2_status: status,
+        metrics: Arc::new(Metrics::default()),
     };
 
     let app = Router::new()
         .route("/health", get(health))
-        .route("/mcp", axum::routing::post(authed_mcp))
+        .route("/ready", get(ready))
+        .route("/metrics", get(metrics))
+        .route("/mcp", post(authed_mcp).fallback(method_not_allowed))
         .route("/thumbnail/:cache_key", get(serve_thumbnail))
         .with_state(state)
         .layer(
@@ -159,6 +163,27 @@ pub async fn run_server(matches: &ArgMatches) -> Result<()> {
 
 async fn health() -> impl IntoResponse {
     (StatusCode::OK, "ok")
+}
+
+/// Liveness/readiness probe: 200 once the server is up and the pcli2 binary it
+/// wraps is present, 503 otherwise. `/health` stays a bare liveness check.
+async fn ready(State(state): State<AppState>) -> impl IntoResponse {
+    if state.pcli2_status.present {
+        (StatusCode::OK, "ready")
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, "pcli2 binary not found")
+    }
+}
+
+/// Operational counters (requests, tool calls, JSON-RPC errors) as JSON.
+async fn metrics(State(state): State<AppState>) -> impl IntoResponse {
+    (StatusCode::OK, Json(state.metrics.snapshot()))
+}
+
+/// The 2026-07-28 revision is stateless and POST-only on `/mcp`: GET/DELETE
+/// are not supported, so they get an explicit 405 rather than axum's default.
+async fn method_not_allowed() -> impl IntoResponse {
+    (StatusCode::METHOD_NOT_ALLOWED, "Use POST for /mcp")
 }
 
 async fn serve_thumbnail(
