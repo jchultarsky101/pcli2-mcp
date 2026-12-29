@@ -8,6 +8,10 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [0.7.1] - 2026-12-29
 
+### Added
+
+- CI and release runs restart by themselves, up to three times, when GitHub never assigned a machine to a job. Runs with a real failure are left alone.
+
 ### Fixed
 
 - `PCLI2_MCP_NO_STARTUP_CHECK=1` now starts the server. It previously stopped with "pcli2 was not found", the error it is meant to bypass.
