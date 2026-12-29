@@ -82,7 +82,8 @@ pub async fn run_server(matches: &ArgMatches) -> Result<()> {
     // offline (only `pcli2 --version`/`--help`) and bypassable via
     // `PCLI2_MCP_NO_STARTUP_CHECK`.
     let status = if compat::disabled() {
-        compat::Report::default()
+        info!("pcli2 startup check disabled via {}", compat::DISABLE_ENV);
+        compat::Report::skipped()
     } else {
         compat::check(&pcli2_executable()).await
     };
@@ -99,7 +100,9 @@ pub async fn run_server(matches: &ArgMatches) -> Result<()> {
         ));
     }
 
-    if status.ok() {
+    if compat::disabled() {
+        // Nothing was checked, so there is nothing to report.
+    } else if status.ok() {
         info!(
             "✅ pcli2 {} detected - supported; {}/{} expected subcommand groups present",
             status.version_string(),
@@ -124,12 +127,31 @@ pub async fn run_server(matches: &ArgMatches) -> Result<()> {
         metrics: Arc::new(Metrics::default()),
     };
 
-    let app = Router::new()
+    let app = build_router(state);
+
+    let bind_addr = format!("{host}:{port}");
+    info!("listening on http://{}", bind_addr);
+    debug!("MCP server bound to {}", bind_addr);
+    info!("Press Ctrl+C to stop the server");
+
+    axum::serve(
+        tokio::net::TcpListener::bind(&bind_addr).await?,
+        app.into_make_service(),
+    )
+    .await?;
+
+    Ok(())
+}
+
+/// The complete HTTP surface. Separate from [`run_server`] so tests exercise the
+/// real routes: axum rejects an invalid path only when the router is built.
+fn build_router(state: AppState) -> Router {
+    Router::new()
         .route("/health", get(health))
         .route("/ready", get(ready))
         .route("/metrics", get(metrics))
         .route("/mcp", post(authed_mcp).fallback(method_not_allowed))
-        .route("/thumbnail/:cache_key", get(serve_thumbnail))
+        .route("/thumbnail/{cache_key}", get(serve_thumbnail))
         .with_state(state)
         .layer(
             ServiceBuilder::new()
@@ -145,20 +167,7 @@ pub async fn run_server(matches: &ArgMatches) -> Result<()> {
                 }))
                 .layer(TimeoutLayer::new(REQUEST_TIMEOUT))
                 .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES)),
-        );
-
-    let bind_addr = format!("{host}:{port}");
-    info!("listening on http://{}", bind_addr);
-    debug!("MCP server bound to {}", bind_addr);
-    info!("Press Ctrl+C to stop the server");
-
-    axum::serve(
-        tokio::net::TcpListener::bind(&bind_addr).await?,
-        app.into_make_service(),
-    )
-    .await?;
-
-    Ok(())
+        )
 }
 
 async fn health() -> impl IntoResponse {
@@ -308,26 +317,50 @@ mod tests {
     };
     use tower::ServiceExt; // for `oneshot`
 
-    #[tokio::test]
-    async fn test_health_endpoint() {
-        let app = Router::new().route("/health", get(health));
+    fn test_state(status: compat::Report) -> AppState {
+        AppState {
+            server_name: SERVER_NAME.to_string(),
+            server_version: APP_VERSION.to_string(),
+            thumbnail_cache: Arc::new(None),
+            token: None,
+            read_only: false,
+            pcli2_status: status,
+            metrics: Arc::new(Metrics::default()),
+        }
+    }
 
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .uri("/health")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
+    async fn get_path(status: compat::Report, uri: &str) -> (StatusCode, String) {
+        let response = build_router(test_state(status))
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
             .await
             .unwrap();
-
-        assert_eq!(response.status(), StatusCode::OK);
-
+        let code = response.status();
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
-        assert_eq!(&body[..], b"ok");
+        (code, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    #[tokio::test]
+    async fn test_health_endpoint() {
+        let (code, body) = get_path(compat::Report::default(), "/health").await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body, "ok");
+    }
+
+    #[tokio::test]
+    async fn test_thumbnail_route_captures_the_key() {
+        // 503 comes from the handler (no cache here); a 404 would mean no route matched.
+        let (code, _) = get_path(compat::Report::default(), "/thumbnail/some-key").await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn test_ready_when_startup_check_is_skipped() {
+        let (code, _) = get_path(compat::Report::skipped(), "/ready").await;
+        assert_eq!(code, StatusCode::OK);
+        let (code, _) = get_path(compat::Report::default(), "/ready").await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[test]
