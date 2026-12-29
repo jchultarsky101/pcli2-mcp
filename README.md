@@ -43,7 +43,7 @@ flowchart LR
   CLI[PCLI2 CLI]
   API[Physna Public API]
 
-  LLM -- MCP tools/list, tools/call --> MCP
+  LLM -- MCP server/discover, tools/list, tools/call --> MCP
   MCP -- spawn CLI commands --> CLI
   CLI -- HTTPS requests --> API
   API -- responses --> CLI
@@ -59,7 +59,7 @@ flowchart LR
 
 ### Designed for LLM ergonomics
 
-- **Thumbnails as URLs, not blobs.** Image responses return a short-lived HTTP URL (~200 tokens) instead of base64 data (~50K tokens that models routinely mangle). See [Thumbnail Cache](#thumbnail-cache).
+- **Thumbnails as native image content.** Image responses return a base64 PNG `image` block — the MCP-native way to carry an image — so clients render it directly instead of parsing an HTML wrapper. See [Thumbnail Cache](#thumbnail-cache).
 - **Granular tools with explicit arguments.** 30+ narrowly-scoped tools help models select the right operation and fill parameters reliably, instead of one mega-tool with a dozen optional flags.
 - **Structured output.** CSV/JSON response formats keep results machine-readable for downstream reasoning.
 
@@ -79,16 +79,21 @@ flowchart LR
    ```bash
    curl -s http://localhost:8080/health
    ```
-5. Validate MCP is responding (list tools):
+5. Validate MCP is responding (list tools). Every request carries the protocol
+   version and method as headers, mirrored into the body's `_meta`:
 
    ```bash
    curl -s http://localhost:8080/mcp \
      -H "Content-Type: application/json" \
+     -H "MCP-Protocol-Version: 2026-07-28" \
+     -H "Mcp-Method: tools/list" \
      -d '{
        "jsonrpc": "2.0",
        "id": 1,
        "method": "tools/list",
-       "params": {}
+       "params": {
+         "_meta": { "io.modelcontextprotocol/protocolVersion": "2026-07-28" }
+       }
      }'
    ```
 6. Generate a client config snippet:
@@ -137,14 +142,14 @@ The GitHub Pages workflow (`.github/workflows/docs.yml`) publishes the site from
 
 ## Features
 
-- MCP over HTTP (`/mcp`) with JSON-RPC 2.0
+- MCP over HTTP (`/mcp`) with JSON-RPC 2.0, protocol revision **2026-07-28** (stateless: no `initialize` handshake, no sessions; discovery via `server/discover`)
 - 90 MCP tools covering PCLI2 operations: tenant, folder, asset, metadata, match/similarity, report, catalog, auth, config, environment, user, cache, a generic `api` passthrough, and doctor
 - Declarative tool table: one spec per pcli2 command drives both the advertised JSON schema and the argv, with argument validation (required, enums, numeric ranges) before pcli2 is spawned
 - pcli2 is always run non-interactively (`PCLI2_NO_INPUT`, `PCLI2_NO_COLOR`, `PCLI2_NO_UPDATE_CHECK`) with machine-readable errors (`PCLI2_ERROR_FORMAT=json`) rendered into tool error messages, `PCLI2_FORMAT=json` so every `--format` defaults to the machine-readable JSON that LLM clients consume, and `PCLI2_SAFE_CSV=1` so any CSV a tool emits is guarded against spreadsheet formula injection
 - **Self-correcting errors**: a pcli2 run that fails (bad input, a lookup miss, a non-zero exit) is returned to the model as `isError: true` tool content, so it can read the message and retry — only malformed JSON-RPC (bad JSON, unknown method) raises a JSON-RPC error
 - **Security**: optional `--token` / `MCP_TOKEN` bearer auth on `/mcp` (compared in constant time), and `--read-only` mode that refuses any tool that mutates Physna data, auth or config state (and constrains `pcli2_api` to `GET`/`HEAD`)
 - **Secret hygiene**: the OAuth2 `client_secret` is forwarded to pcli2 via `PCLI2_CLIENT_SECRET` instead of argv, so it never appears in a process list or in the execution log
-- **Thumbnail caching**: Thumbnails are cached on disk and served via HTTP URLs, avoiding large base64 payloads in MCP responses
+- **Native image content**: thumbnails are returned as base64 PNG `image` blocks (the MCP-native way to carry an image) and are also cached on disk for the `/thumbnail/:cache_key` HTTP endpoint
 - **Thumbnail cleanup tool**: Remove expired thumbnails to free up disk space
 - Simple, single-binary Rust server
 - Comprehensive test suite (unit tests with an argv case for every tool, plus integration tests against a mock pcli2 covering the error contract, read-only mode and auth)
@@ -185,10 +190,12 @@ pcli2-mcp serve --host 0.0.0.0 --token "$(openssl rand -hex 24)" --read-only
   when set, every `POST /mcp` request must send
   `Authorization: Bearer <TOKEN>` (compared in constant time); anything else gets
   `401`. When unset, the route is open — correct only for loopback.
-- **MCP liveness** — Send `{"jsonrpc":"2.0","id":1,"method":"ping"}` to
-  `POST /mcp`. The response echoes the ID with an empty result object. This checks
-  the dispatcher without starting PCLI2 or contacting Physna. Accepted notifications
-  return HTTP 202 with an empty body.
+- **Liveness, readiness and metrics** — `GET /health` is a bare liveness check;
+  `GET /ready` returns `200` once the server is up and the pcli2 binary it wraps is
+  present (`503` otherwise); `GET /metrics` exposes operational counters (requests,
+  tool calls, JSON-RPC errors). The `ping` method from earlier protocol revisions is
+  gone; these endpoints replace it. Accepted notifications return HTTP `202` with an
+  empty body.
 - **Browser access** — Requests to `/mcp` with an `Origin` header must match the
   HTTP Host and port on `localhost`, `127.0.0.1` or `[::1]` over HTTP. Native
   clients can omit Origin. Use bearer authentication for network access.
@@ -216,7 +223,7 @@ than surfacing as a pile of `isError` tool results:
   exits non-zero, so this catches a binary that is *too old* or that a *newer
   breaking release* has changed — something a bare version number cannot see.
 - **Surfaced two ways.** Always to the server log, and to the model via the
-  `initialize` response's `instructions` field (protocol `2025-03-26`), e.g.
+  `server/discover` response's `instructions` field, e.g.
   *"This MCP server wraps the pcli2 CLI v3.1.0. Supported: pcli2 meets the required
   2.8.0 … All 6 expected subcommand groups are present."*
 
@@ -329,15 +336,64 @@ Most MCP-compatible clients accept the same `mcpServers` JSON block. Use the out
 
 ## MCP API
 
-The server implements MCP over HTTP with a JSON-RPC 2.0 interface.
+The server implements the stateless **2026-07-28** revision of the Model Context
+Protocol over HTTP with a JSON-RPC 2.0 interface. There is no `initialize`
+handshake and no protocol-level session: every request is self-contained.
 
-- `POST /mcp`
-- Methods: `initialize`, `tools/list`, `tools/call`
-- When authenticated, requests must carry `Authorization: Bearer <TOKEN>`; otherwise `/mcp` returns `401`.
-- **Error contract**: a pcli2 run that fails is returned as a tool result with
-  `isError: true` (and a `content[].text` message) so the calling model can read
-  it and self-correct; only malformed requests and unknown methods raise a
-  JSON-RPC error.
+### Endpoints
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/mcp` | `POST` | JSON-RPC dispatch (`server/discover`, `tools/list`, `tools/call`). |
+| `/mcp` | `GET` / `DELETE` | Not supported; returns `405`. |
+| `/health` | `GET` | Bare liveness check. |
+| `/ready` | `GET` | `200` once the server is up and the pcli2 binary it wraps is present, `503` otherwise. |
+| `/metrics` | `GET` | Operational counters (requests, tool calls, JSON-RPC errors) as JSON. |
+| `/thumbnail/:cache_key` | `GET` | Serves a cached thumbnail PNG. |
+
+### Methods
+
+- `server/discover` — the server's identity, supported protocol versions,
+  capabilities, and (when the startup check ran) `instructions` for the model.
+- `tools/list` — the tool table.
+- `tools/call` — runs a tool.
+
+The legacy `initialize` handshake is refused with `400` and a `-32022
+UnsupportedProtocolVersionError` that names the supported version. The `ping`
+method from earlier revisions is gone (use `/health` and `/ready`). An unknown
+method is a `404` with `-32601 MethodNotFound`.
+
+### Request headers
+
+Every `POST /mcp` request must carry these headers, mirrored from the body so a
+gateway can route without parsing it:
+
+- `MCP-Protocol-Version: 2026-07-28` — the protocol revision.
+- `Mcp-Method: <method>` — must match the body's `method`.
+- `Mcp-Name: <tool>` — on `tools/call` only; must match the body's tool name.
+
+The body's `params._meta` must carry
+`io.modelcontextprotocol/protocolVersion` matching the header. A missing,
+malformed, or mismatched header is a `400` with `-32020`; an unsupported version
+is a `400` with `-32022`.
+
+### Authentication
+
+When authenticated, requests must carry `Authorization: Bearer <TOKEN>`;
+otherwise `/mcp` returns `401`.
+
+### Error contract
+
+A pcli2 run that fails is returned as a tool result with `isError: true` (and a
+`content[].text` message) so the calling model can read it and self-correct; only
+malformed requests and unknown methods raise a JSON-RPC error.
+
+### Caching and structured output
+
+`server/discover` and `tools/list` carry `ttlMs` and `cacheScope` hints (the tool
+table is compiled in and never changes between requests). A `tools/call` whose
+pcli2 output is valid JSON also exposes it as `structuredContent`, while the
+serialized JSON stays in the text content for compatibility.
 
 Example `tools/list`:
 
@@ -346,11 +402,16 @@ Example `tools/list`:
   "jsonrpc": "2.0",
   "id": 1,
   "method": "tools/list",
-  "params": {}
+  "params": {
+    "_meta": { "io.modelcontextprotocol/protocolVersion": "2026-07-28" }
+  }
 }
 ```
 
-Example `tools/call` (list assets under `/Julian` as CSV):
+Sent with `MCP-Protocol-Version: 2026-07-28` and `Mcp-Method: tools/list` headers.
+
+Example `tools/call` (list assets under `/Julian` as CSV), sent with
+`Mcp-Method: tools/call` and `Mcp-Name: pcli2` headers:
 
 ```json
 {
@@ -364,7 +425,8 @@ Example `tools/call` (list assets under `/Julian` as CSV):
       "folder_path": "/Julian",
       "format": "csv",
       "headers": true
-    }
+    },
+    "_meta": { "io.modelcontextprotocol/protocolVersion": "2026-07-28" }
   }
 }
 ```
@@ -509,22 +571,12 @@ Example:
 
 ## Thumbnail Cache
 
-The `pcli2_asset_thumbnail` tool uses a disk-based cache to serve thumbnails efficiently. It supports two response modes via the `response_mode` parameter.
+The `pcli2_asset_thumbnail` tool returns the thumbnail as native MCP image
+content — a base64 PNG `image` block — so MCP clients render it directly. The
+`response_mode` parameter from earlier releases is gone.
 
-> **⚠️ Recommended: Use `response_mode="url"` (default)**
->
-> For LLM workflows, **always prefer `url` mode**. It returns a short HTTP URL (~200 tokens) that the client fetches automatically. The `data_url` mode returns ~50K tokens of base64 data, which LLMs often mangle, truncate, or re-encode incorrectly.
+### Usage Example
 
-### Response Modes
-
-| Mode | Description | Token Usage | When to Use |
-|------|-------------|-------------|-------------|
-| `url` (default) | Returns an HTTP URL like `http://localhost:8080/thumbnail/:cache_key` | ~200 tokens | **Recommended for all LLM workflows.** The client fetches the image via HTTP automatically. Images render correctly in markdown without LLM handling the image data. |
-| `data_url` | Returns a base64 data URI like `data:image/png;base64,...` | ~50K tokens | **Not recommended for LLM use.** Only use when the client cannot make HTTP requests. LLMs often corrupt large base64 strings, causing broken or mangled images. |
-
-### Usage Examples
-
-**Efficient mode (default, recommended):**
 ```json
 {
   "jsonrpc": "2.0",
@@ -534,35 +586,32 @@ The `pcli2_asset_thumbnail` tool uses a disk-based cache to serve thumbnails eff
     "name": "pcli2_asset_thumbnail",
     "arguments": {
       "path": "/Root/Folder/Part.stl"
-    }
+    },
+    "_meta": { "io.modelcontextprotocol/protocolVersion": "2026-07-28" }
   }
 }
 ```
 
-**Self-contained mode (not recommended for LLM):**
+Sent with `Mcp-Method: tools/call` and `Mcp-Name: pcli2_asset_thumbnail` headers.
+The result's `content` is a single `image` block:
+
 ```json
 {
-  "jsonrpc": "2.0",
-  "id": 4,
-  "method": "tools/call",
-  "params": {
-    "name": "pcli2_asset_thumbnail",
-    "arguments": {
-      "path": "/Root/Folder/Part.stl",
-      "response_mode": "data_url"
-    }
-  }
+  "resultType": "complete",
+  "content": [
+    { "type": "image", "data": "<base64 PNG>", "mimeType": "image/png" }
+  ]
 }
 ```
 
 ### How It Works
 
 When you call `pcli2_asset_thumbnail`:
-1. The server generates the thumbnail using PCLI2
-2. Saves it to the cache directory with metadata
-3. Returns an HTML snippet with an `<img>` tag pointing to either:
-   - A cached HTTP URL (`response_mode="url"`) - **recommended**
-   - An embedded base64 data URI (`response_mode="data_url"`) - **not recommended for LLM**
+
+1. The server generates the thumbnail using PCLI2.
+2. Returns it as a base64 PNG `image` block (native MCP image content).
+3. Also saves it to the disk cache, so the `/thumbnail/:cache_key` HTTP endpoint
+   can serve it.
 
 ### Cache Details
 
@@ -588,7 +637,10 @@ Use the `pcli2_thumbnail_cache_cleanup` tool to remove expired thumbnails and fr
 
 ## Examples
 
-Each example below is a `tools/call` request sent to `POST /mcp`. Output is JSON by default — read it, don't parse human text.
+Each example below is a `tools/call` request sent to `POST /mcp` with the
+required `MCP-Protocol-Version`, `Mcp-Method`, and `Mcp-Name` headers (see
+[MCP API](#mcp-api)). Output is JSON by default — read it, don't parse human
+text.
 
 **Compare parts across two folders and wait for the report (PCLI2 3.1+):**
 
@@ -705,6 +757,10 @@ Environment `serve` also forwards to every pcli2 child process:
   ran and did not succeed — read the `error` text, fix the arguments, and retry.
 - A `401` from `/mcp` means a token is required but missing or wrong; check
   `--token` / `MCP_TOKEN` and the client's `Authorization: Bearer …` header.
+- A `400` from `/mcp` with `-32020` means a required request header
+  (`MCP-Protocol-Version`, `Mcp-Method`, or `Mcp-Name`) is missing or disagrees
+  with the body; `-32022` means an unsupported protocol version. A `404` means an
+  unknown method (the server is stateless 2026-07-28 — no `initialize`, no `ping`).
 - A result refused as "read-only" means `--read-only` is set; drop it, or use a
   non-mutating / dry-run tool.
 - If the server returns a non-zero error, check the embedded `pcli2` stdout/stderr in the response.

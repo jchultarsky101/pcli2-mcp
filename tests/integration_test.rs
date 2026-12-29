@@ -2,9 +2,13 @@ use axum::body::Bytes;
 use axum::http::header::AUTHORIZATION;
 use axum::http::{HeaderMap, HeaderValue};
 use axum::{body::to_bytes, extract::State, http::StatusCode, response::IntoResponse};
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use pcli2_mcp::{
     AppState,
-    mcp::{authed_mcp, handle_mcp},
+    mcp::{
+        HDR_METHOD, HDR_NAME, HDR_PROTOCOL_VERSION, META_PROTOCOL_VERSION, PROTOCOL_VERSION,
+        authed_mcp, handle_mcp,
+    },
     pcli::{PCLI2_BIN_ENV, call_tool, run_pcli2_command, run_pcli2_tenant_list, run_pcli2_version},
     thumbnail::{ThumbnailCache, ThumbnailCacheConfig},
 };
@@ -41,6 +45,28 @@ impl Drop for EnvVarGuard {
 fn test_env_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
+}
+
+/// Valid 2026-07-28 request-metadata headers for a method. `name` is the tool
+/// name for `tools/call` (mirrored into the `Mcp-Name` header); other methods
+/// pass `None`.
+fn protocol_headers(method: &str, name: Option<&str>) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        HDR_PROTOCOL_VERSION,
+        HeaderValue::from_static(PROTOCOL_VERSION),
+    );
+    headers.insert(HDR_METHOD, HeaderValue::from_str(method).unwrap());
+    if let Some(name) = name {
+        headers.insert(HDR_NAME, HeaderValue::from_str(name).unwrap());
+    }
+    headers
+}
+
+/// The `_meta` block every request body must carry, mirroring the protocol
+/// version header.
+fn request_meta() -> Value {
+    json!({ META_PROTOCOL_VERSION: PROTOCOL_VERSION })
 }
 
 fn make_mock_pcli2() -> PathBuf {
@@ -107,7 +133,7 @@ async fn jsonrpc_parse_error_returns_32700() {
         read_only: false,
         ..Default::default()
     };
-    let response = handle_mcp(State(state), Bytes::from("{bad json"))
+    let response = handle_mcp(State(state), HeaderMap::new(), Bytes::from("{bad json"))
         .await
         .into_response();
     assert_eq!(response.status(), StatusCode::OK);
@@ -128,9 +154,13 @@ async fn jsonrpc_invalid_request_returns_32600() {
         read_only: false,
         ..Default::default()
     };
-    let response = handle_mcp(State(state), Bytes::from(r#"{"jsonrpc":"2.0","id":1}"#))
-        .await
-        .into_response();
+    let response = handle_mcp(
+        State(state),
+        HeaderMap::new(),
+        Bytes::from(r#"{"jsonrpc":"2.0","id":1}"#),
+    )
+    .await
+    .into_response();
     assert_eq!(response.status(), StatusCode::OK);
     let body = to_bytes(response.into_body(), usize::MAX)
         .await
@@ -151,6 +181,7 @@ async fn jsonrpc_notification_returns_no_content() {
     };
     let response = handle_mcp(
         State(state),
+        HeaderMap::new(),
         Bytes::from(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#),
     )
     .await
@@ -179,18 +210,14 @@ async fn logging_on_tools_call_outputs_command() {
         ..Default::default()
     };
 
-    let request = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": {
-            "name": "pcli2_tenant_list",
-            "arguments": {}
-        }
-    });
-    let response = handle_mcp(State(state), Bytes::from(request.to_string()))
-        .await
-        .into_response();
+    let request = tools_call("pcli2_tenant_list", json!({}));
+    let response = handle_mcp(
+        State(state),
+        protocol_headers("tools/call", Some("pcli2_tenant_list")),
+        Bytes::from(request.to_string()),
+    )
+    .await
+    .into_response();
     assert_eq!(response.status(), StatusCode::OK);
 }
 
@@ -211,19 +238,27 @@ async fn test_initialize_method() {
         "method": "initialize",
         "params": {}
     });
-    let response = handle_mcp(State(state), Bytes::from(request.to_string()))
-        .await
-        .into_response();
-    assert_eq!(response.status(), StatusCode::OK);
+    let response = handle_mcp(
+        State(state),
+        HeaderMap::new(),
+        Bytes::from(request.to_string()),
+    )
+    .await
+    .into_response();
+    // Modern-only: the legacy initialize handshake is refused with the
+    // protocol's UnsupportedProtocolVersionError, naming the supported version.
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 
     let body = to_bytes(response.into_body(), usize::MAX)
         .await
         .expect("read body");
     let value: Value = serde_json::from_slice(&body).expect("json");
 
-    assert_eq!(value["result"]["protocolVersion"], "2025-03-26");
-    assert_eq!(value["result"]["serverInfo"]["name"], "test");
-    assert_eq!(value["result"]["serverInfo"]["version"], "0.0.0");
+    assert_eq!(value["error"]["code"], -32022);
+    assert_eq!(
+        value["error"]["data"]["supported"],
+        json!([PROTOCOL_VERSION])
+    );
 }
 
 #[tokio::test]
@@ -241,11 +276,15 @@ async fn test_tools_list_method() {
         "jsonrpc": "2.0",
         "id": 1,
         "method": "tools/list",
-        "params": {}
+        "params": { "_meta": request_meta() }
     });
-    let response = handle_mcp(State(state), Bytes::from(request.to_string()))
-        .await
-        .into_response();
+    let response = handle_mcp(
+        State(state),
+        protocol_headers("tools/list", None),
+        Bytes::from(request.to_string()),
+    )
+    .await
+    .into_response();
     assert_eq!(response.status(), StatusCode::OK);
 
     let body = to_bytes(response.into_body(), usize::MAX)
@@ -253,8 +292,11 @@ async fn test_tools_list_method() {
         .expect("read body");
     let value: Value = serde_json::from_slice(&body).expect("json");
 
+    assert_eq!(value["result"]["resultType"], "complete");
     assert!(value["result"]["tools"].is_array());
     assert!(!value["result"]["tools"].as_array().unwrap().is_empty());
+    assert!(value["result"]["ttlMs"].is_number());
+    assert_eq!(value["result"]["cacheScope"], "public");
 }
 
 #[tokio::test]
@@ -272,12 +314,17 @@ async fn test_unknown_method_returns_error() {
         "jsonrpc": "2.0",
         "id": 1,
         "method": "unknown/method",
-        "params": {}
+        "params": { "_meta": request_meta() }
     });
-    let response = handle_mcp(State(state), Bytes::from(request.to_string()))
-        .await
-        .into_response();
-    assert_eq!(response.status(), StatusCode::OK);
+    let response = handle_mcp(
+        State(state),
+        protocol_headers("unknown/method", None),
+        Bytes::from(request.to_string()),
+    )
+    .await
+    .into_response();
+    // Unknown methods are a 404 with a JSON-RPC MethodNotFound error.
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
     let body = to_bytes(response.into_body(), usize::MAX)
         .await
@@ -304,9 +351,13 @@ async fn test_jsonrpc_wrong_version() {
         "method": "tools/list",
         "params": {}
     });
-    let response = handle_mcp(State(state), Bytes::from(request.to_string()))
-        .await
-        .into_response();
+    let response = handle_mcp(
+        State(state),
+        HeaderMap::new(),
+        Bytes::from(request.to_string()),
+    )
+    .await
+    .into_response();
     assert_eq!(response.status(), StatusCode::OK);
 
     let body = to_bytes(response.into_body(), usize::MAX)
@@ -315,6 +366,242 @@ async fn test_jsonrpc_wrong_version() {
     let value: Value = serde_json::from_slice(&body).expect("json");
 
     assert_eq!(value["error"]["code"], -32600);
+}
+
+// ---------------------------------------------------------------------------
+// 2026-07-28 protocol: server/discover, request-header validation, and
+// version negotiation.
+// ---------------------------------------------------------------------------
+
+fn plain_state() -> AppState {
+    AppState {
+        server_name: "test".to_string(),
+        server_version: "0.0.0".to_string(),
+        thumbnail_cache: std::sync::Arc::new(None),
+        token: None,
+        read_only: false,
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn server_discover_returns_capabilities() {
+    let request = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "server/discover",
+        "params": { "_meta": request_meta() }
+    });
+    let response = handle_mcp(
+        State(plain_state()),
+        protocol_headers("server/discover", None),
+        Bytes::from(request.to_string()),
+    )
+    .await
+    .into_response();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = response_json(response).await;
+
+    let result = &value["result"];
+    assert_eq!(result["resultType"], "complete");
+    assert_eq!(result["supportedVersions"], json!([PROTOCOL_VERSION]));
+    assert!(result["capabilities"]["tools"].is_object());
+    assert_eq!(
+        result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
+        "test"
+    );
+    assert_eq!(
+        result["_meta"]["io.modelcontextprotocol/serverInfo"]["version"],
+        "0.0.0"
+    );
+    assert!(result["ttlMs"].is_number());
+    assert_eq!(result["cacheScope"], "public");
+}
+
+#[tokio::test]
+async fn missing_protocol_version_header_is_rejected() {
+    let request = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list",
+        "params": { "_meta": request_meta() }
+    });
+    // Only Mcp-Method is present; the required MCP-Protocol-Version is missing.
+    let mut headers = HeaderMap::new();
+    headers.insert("mcp-method", HeaderValue::from_static("tools/list"));
+    let response = handle_mcp(
+        State(plain_state()),
+        headers,
+        Bytes::from(request.to_string()),
+    )
+    .await
+    .into_response();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let value = response_json(response).await;
+    assert_eq!(value["error"]["code"], -32020);
+}
+
+#[tokio::test]
+async fn unsupported_protocol_version_is_rejected() {
+    let request = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list",
+        "params": { "_meta": { "io.modelcontextprotocol/protocolVersion": "1999-01-01" } }
+    });
+    let mut headers = protocol_headers("tools/list", None);
+    headers.insert(
+        "mcp-protocol-version",
+        HeaderValue::from_static("1999-01-01"),
+    );
+    let response = handle_mcp(
+        State(plain_state()),
+        headers,
+        Bytes::from(request.to_string()),
+    )
+    .await
+    .into_response();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let value = response_json(response).await;
+    assert_eq!(value["error"]["code"], -32022);
+    assert_eq!(
+        value["error"]["data"]["supported"],
+        json!([PROTOCOL_VERSION])
+    );
+    assert_eq!(value["error"]["data"]["requested"], "1999-01-01");
+}
+
+#[tokio::test]
+async fn header_body_version_mismatch_is_rejected() {
+    // The header is a supported version, but the body's _meta disagrees.
+    let request = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list",
+        "params": { "_meta": { "io.modelcontextprotocol/protocolVersion": "2025-03-26" } }
+    });
+    let response = handle_mcp(
+        State(plain_state()),
+        protocol_headers("tools/list", None),
+        Bytes::from(request.to_string()),
+    )
+    .await
+    .into_response();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let value = response_json(response).await;
+    assert_eq!(value["error"]["code"], -32020);
+}
+
+#[tokio::test]
+async fn missing_method_header_is_rejected() {
+    let request = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list",
+        "params": { "_meta": request_meta() }
+    });
+    // Only the protocol-version header is present; Mcp-Method is missing.
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "mcp-protocol-version",
+        HeaderValue::from_static(PROTOCOL_VERSION),
+    );
+    let response = handle_mcp(
+        State(plain_state()),
+        headers,
+        Bytes::from(request.to_string()),
+    )
+    .await
+    .into_response();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let value = response_json(response).await;
+    assert_eq!(value["error"]["code"], -32020);
+}
+
+#[tokio::test]
+async fn method_header_mismatch_is_rejected() {
+    // Mcp-Method says tools/list but the body method is server/discover.
+    let request = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "server/discover",
+        "params": { "_meta": request_meta() }
+    });
+    let response = handle_mcp(
+        State(plain_state()),
+        protocol_headers("tools/list", None),
+        Bytes::from(request.to_string()),
+    )
+    .await
+    .into_response();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let value = response_json(response).await;
+    assert_eq!(value["error"]["code"], -32020);
+}
+
+#[tokio::test]
+async fn tools_call_requires_name_header() {
+    let request = tools_call("pcli2_tenant_list", json!({}));
+    // Mcp-Method is present but the required Mcp-Name is missing.
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "mcp-protocol-version",
+        HeaderValue::from_static(PROTOCOL_VERSION),
+    );
+    headers.insert("mcp-method", HeaderValue::from_static("tools/call"));
+    let response = handle_mcp(
+        State(plain_state()),
+        headers,
+        Bytes::from(request.to_string()),
+    )
+    .await
+    .into_response();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let value = response_json(response).await;
+    assert_eq!(value["error"]["code"], -32020);
+}
+
+#[tokio::test]
+async fn name_header_mismatch_is_rejected() {
+    // Mcp-Name names a different tool than the body.
+    let request = tools_call("pcli2_tenant_list", json!({}));
+    let response = handle_mcp(
+        State(plain_state()),
+        protocol_headers("tools/call", Some("pcli2_asset_get")),
+        Bytes::from(request.to_string()),
+    )
+    .await
+    .into_response();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let value = response_json(response).await;
+    assert_eq!(value["error"]["code"], -32020);
+}
+
+#[tokio::test]
+async fn name_header_accepts_base64_sentinel() {
+    let _lock = test_env_lock().lock().await;
+    let script_path = make_mock_pcli2();
+    let _guard = EnvVarGuard::set(PCLI2_BIN_ENV, script_path.to_string_lossy().as_ref());
+
+    let request = tools_call("pcli2_tenant_list", json!({}));
+    let encoded = BASE64_STANDARD.encode("pcli2_tenant_list");
+    let mut headers = protocol_headers("tools/call", None);
+    headers.insert(
+        "mcp-name",
+        HeaderValue::from_str(&format!("=?base64?{}?=", encoded)).unwrap(),
+    );
+    let response = handle_mcp(
+        State(plain_state()),
+        headers,
+        Bytes::from(request.to_string()),
+    )
+    .await
+    .into_response();
+    // The sentinel decodes to the body tool name, so validation passes and the
+    // call is dispatched (a 200 result, not a 400 header mismatch).
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = response_json(response).await;
+    assert!(value["result"]["isError"].is_null());
 }
 
 async fn call_text(name: &str, arguments: Value) -> Result<String, String> {
@@ -398,36 +685,27 @@ async fn call_tool_reports_pcli2_failure() {
 }
 
 #[tokio::test]
-async fn asset_thumbnail_uses_output_flag_and_returns_data_url() {
+async fn asset_thumbnail_returns_native_image_content() {
     let _lock = test_env_lock().lock().await;
     let script_path = make_mock_pcli2();
     let _guard = EnvVarGuard::set(PCLI2_BIN_ENV, script_path.to_string_lossy().as_ref());
 
-    let html = call_text(
-        "pcli2_asset_thumbnail",
-        json!({"uuid": "abc", "response_mode": "data_url"}),
+    let result = call_tool(
+        json!({"name": "pcli2_asset_thumbnail", "arguments": {"uuid": "abc"}}),
+        None,
     )
     .await
     .unwrap();
-    assert!(
-        html.contains("<img src=\"data:image/png;base64,"),
-        "{}",
-        html
-    );
-
-    // Without a cache, url mode falls back to a data URL.
-    let html = call_text("pcli2_asset_thumbnail", json!({"path": "/A/p.stl"}))
-        .await
-        .unwrap();
-    assert!(
-        html.contains("<img src=\"data:image/png;base64,"),
-        "{}",
-        html
-    );
+    // Native MCP image content: a base64 PNG block, not an HTML wrapper.
+    assert_eq!(result["content"][0]["type"], "image");
+    assert_eq!(result["content"][0]["mimeType"], "image/png");
+    let data = result["content"][0]["data"].as_str().unwrap();
+    // The first six bytes of the PNG signature always encode to this prefix.
+    assert!(data.starts_with("iVBORw0K"), "not a base64 PNG: {}", data);
 }
 
 #[tokio::test]
-async fn asset_thumbnail_uses_cache_url_mode() {
+async fn asset_thumbnail_caches_thumbnail_for_http_endpoint() {
     let _lock = test_env_lock().lock().await;
     let script_path = make_mock_pcli2();
     let _guard = EnvVarGuard::set(PCLI2_BIN_ENV, script_path.to_string_lossy().as_ref());
@@ -448,12 +726,13 @@ async fn asset_thumbnail_uses_cache_url_mode() {
     )
     .await
     .unwrap();
-    let html = result["content"][0]["text"].as_str().unwrap();
-    let start = html.find("http://localhost:8080/thumbnail/").expect("url");
-    let key = &html[start + "http://localhost:8080/thumbnail/".len()..];
-    let key = &key[..key.find('"').unwrap()];
-    let data = cache.load_thumbnail(key).unwrap();
-    assert!(data.starts_with(b"\x89PNG"));
+    // The MCP response is native image content ...
+    assert_eq!(result["content"][0]["type"], "image");
+    // ... and the thumbnail is also cached on disk for /thumbnail/:cache_key.
+    // The cache key is timestamp-based, so verify the cache directory gained
+    // entries (the PNG plus its metadata) rather than predicting the key.
+    let entries: Vec<_> = std::fs::read_dir(cache.cache_dir()).unwrap().collect();
+    assert!(!entries.is_empty(), "thumbnail was not cached");
 }
 
 #[tokio::test]
@@ -466,10 +745,19 @@ async fn tools_list_advertises_new_pcli2_v2_tools() {
         read_only: false,
         ..Default::default()
     };
-    let request = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}});
-    let response = handle_mcp(State(state), Bytes::from(request.to_string()))
-        .await
-        .into_response();
+    let request = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list",
+        "params": { "_meta": request_meta() }
+    });
+    let response = handle_mcp(
+        State(state),
+        protocol_headers("tools/list", None),
+        Bytes::from(request.to_string()),
+    )
+    .await
+    .into_response();
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let value: Value = serde_json::from_slice(&body).unwrap();
     let names: Vec<&str> = value["result"]["tools"]
@@ -526,6 +814,16 @@ async fn tools_list_advertises_new_pcli2_v2_tools() {
         assert_eq!(tool["inputSchema"]["type"], "object");
         assert!(tool["inputSchema"]["properties"].is_object());
         assert!(tool["inputSchema"]["required"].is_array());
+        // 2026-07-28: every tool carries a title and annotations.
+        assert!(
+            tool["title"]
+                .as_str()
+                .is_some_and(|title| !title.is_empty())
+        );
+        assert!(tool["annotations"]["readOnlyHint"].is_boolean());
+        assert!(tool["annotations"]["destructiveHint"].is_boolean());
+        assert!(tool["annotations"]["idempotentHint"].is_boolean());
+        assert!(tool["annotations"]["openWorldHint"].is_boolean());
     }
 }
 
@@ -547,7 +845,11 @@ fn tools_call(name: &str, arguments: Value) -> Value {
         "jsonrpc": "2.0",
         "id": 1,
         "method": "tools/call",
-        "params": { "name": name, "arguments": arguments }
+        "params": {
+            "name": name,
+            "arguments": arguments,
+            "_meta": request_meta()
+        }
     })
 }
 
@@ -578,6 +880,7 @@ async fn successful_call_omits_is_error() {
     };
     let response = handle_mcp(
         State(state),
+        protocol_headers("tools/call", Some("pcli2_tenant_list")),
         Bytes::from(serde_json::to_string(&tools_call("pcli2_tenant_list", json!({}))).unwrap()),
     )
     .await
@@ -607,6 +910,7 @@ async fn execution_failure_reports_is_error() {
     };
     let response = handle_mcp(
         State(state),
+        protocol_headers("tools/call", Some("pcli2_tenant_list")),
         Bytes::from(serde_json::to_string(&tools_call("pcli2_tenant_list", json!({}))).unwrap()),
     )
     .await
@@ -639,6 +943,7 @@ async fn validation_error_reports_is_error() {
     };
     let response = handle_mcp(
         State(state),
+        protocol_headers("tools/call", Some("pcli2_asset_get")),
         Bytes::from(serde_json::to_string(&tools_call("pcli2_asset_get", json!({}))).unwrap()),
     )
     .await
@@ -673,6 +978,7 @@ async fn read_only_refuses_mutation() {
     let state = read_only_state();
     let response = handle_mcp(
         State(state),
+        protocol_headers("tools/call", Some("pcli2_asset_delete")),
         Bytes::from(
             serde_json::to_string(&tools_call(
                 "pcli2_asset_delete",
@@ -700,6 +1006,7 @@ async fn read_only_refuses_api_write() {
     let state = read_only_state();
     let response = handle_mcp(
         State(state),
+        protocol_headers("tools/call", Some("pcli2_api")),
         Bytes::from(
             serde_json::to_string(&tools_call(
                 "pcli2_api",
@@ -731,6 +1038,7 @@ async fn read_only_allows_api_read() {
     let state = read_only_state();
     let response = handle_mcp(
         State(state),
+        protocol_headers("tools/call", Some("pcli2_api")),
         Bytes::from(
             serde_json::to_string(&tools_call(
                 "pcli2_api",
@@ -762,10 +1070,15 @@ async fn open_route_requires_no_token() {
         token: None,
         ..read_only_state()
     };
-    let request = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}});
+    let request = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list",
+        "params": { "_meta": request_meta() }
+    });
     let response = authed_mcp(
         State(state),
-        bearer_headers(None),
+        protocol_headers("tools/list", None),
         Bytes::from(serde_json::to_string(&request).unwrap()),
     )
     .await;
@@ -810,10 +1123,20 @@ async fn valid_token_is_allowed() {
         token: Some("s3cr3t".to_string()),
         ..read_only_state()
     };
-    let request = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}});
+    let request = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list",
+        "params": { "_meta": request_meta() }
+    });
+    let mut headers = protocol_headers("tools/list", None);
+    headers.insert(
+        AUTHORIZATION,
+        HeaderValue::from_str("Bearer s3cr3t").unwrap(),
+    );
     let response = authed_mcp(
         State(state),
-        bearer_headers(Some("s3cr3t")),
+        headers,
         Bytes::from(serde_json::to_string(&request).unwrap()),
     )
     .await;
@@ -823,19 +1146,24 @@ async fn valid_token_is_allowed() {
 }
 
 #[tokio::test]
-async fn ping_echoes_id_with_empty_result() {
+async fn ping_is_no_longer_supported() {
+    // The 2026-07-28 revision drops `ping`; liveness is /health and /ready.
     for id in [json!(0), json!("probe")] {
-        let request = json!({"jsonrpc":"2.0","id":id,"method":"ping"});
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "ping",
+            "params": { "_meta": request_meta() }
+        });
         let response = authed_mcp(
             State(read_only_state()),
-            HeaderMap::new(),
+            protocol_headers("ping", None),
             Bytes::from(request.to_string()),
         )
         .await;
-        assert_eq!(
-            response_json(response).await,
-            json!({"jsonrpc":"2.0","id":id,"result":{}})
-        );
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let body = response_json(response).await;
+        assert_eq!(body["error"]["code"], -32601);
     }
 }
 
@@ -847,13 +1175,19 @@ async fn browser_origin_must_match_loopback_authority() {
         ("https://example.org", StatusCode::FORBIDDEN),
         ("null", StatusCode::FORBIDDEN),
     ] {
-        let mut headers = HeaderMap::new();
+        let mut headers = protocol_headers("tools/list", None);
         headers.insert("host", HeaderValue::from_static("localhost:8080"));
         headers.insert("origin", HeaderValue::from_static(origin));
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/list",
+            "params": { "_meta": request_meta() }
+        });
         let response = authed_mcp(
             State(read_only_state()),
             headers,
-            Bytes::from(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#),
+            Bytes::from(request.to_string()),
         )
         .await;
         assert_eq!(response.status(), expected);
@@ -862,10 +1196,16 @@ async fn browser_origin_must_match_loopback_authority() {
 
 #[tokio::test]
 async fn read_only_discovery_hides_writes() {
+    let list_request = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list",
+        "params": { "_meta": request_meta() }
+    });
     let response = authed_mcp(
         State(read_only_state()),
-        HeaderMap::new(),
-        Bytes::from(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#),
+        protocol_headers("tools/list", None),
+        Bytes::from(list_request.to_string()),
     )
     .await;
     let result = response_json(response).await;
@@ -879,10 +1219,10 @@ async fn read_only_discovery_hides_writes() {
         "pcli2_tenant_metadata_delete",
     ] {
         assert!(!tools.iter().any(|t| t["name"] == name));
-        let request = json!({"jsonrpc":"2.0", "id":1,"method":"tools/call","params":{"name":name, "arguments":{}}});
+        let request = tools_call(name, json!({}));
         let response = authed_mcp(
             State(read_only_state()),
-            HeaderMap::new(),
+            protocol_headers("tools/call", Some(name)),
             Bytes::from(request.to_string()),
         )
         .await;

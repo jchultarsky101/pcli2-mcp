@@ -12,9 +12,36 @@ use clap::ArgMatches;
 use cli::{ARG_LOG_LEVEL, CMD_CONFIG, CMD_HELP, CMD_SERVE, build_cli};
 use mcp::run_config;
 use server::run_server;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use thumbnail::ThumbnailCache;
 use tracing_subscriber::{EnvFilter, FmtSubscriber};
+
+/// Simple in-process counters exposed at `GET /metrics`. Shared across every
+/// clone of [`AppState`] (they live behind an `Arc`), so the values are the
+/// server-wide totals since start.
+#[derive(Debug, Default)]
+pub struct Metrics {
+    /// JSON-RPC requests received on `/mcp` (requests only; notifications are
+    /// not counted here).
+    pub requests_total: AtomicU64,
+    /// `tools/call` invocations dispatched.
+    pub tool_calls_total: AtomicU64,
+    /// JSON-RPC-level errors returned (parse/invalid-request/header/version/
+    /// method-not-found). Tool execution failures are *not* counted: they are
+    /// successful tool runs that reported `isError`.
+    pub errors_total: AtomicU64,
+}
+
+impl Metrics {
+    pub fn snapshot(&self) -> serde_json::Value {
+        serde_json::json!({
+            "requests_total": self.requests_total.load(Ordering::Relaxed),
+            "tool_calls_total": self.tool_calls_total.load(Ordering::Relaxed),
+            "errors_total": self.errors_total.load(Ordering::Relaxed),
+        })
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct AppState {
@@ -26,9 +53,11 @@ pub struct AppState {
     /// When true, refuse mutating tools and constrain `pcli2_api` to reads.
     pub read_only: bool,
     /// The pcli2 startup self-check result (see [`crate::compat`]). Surfaced to
-    /// the model as the `initialize` `instructions`; empty when the check did not
-    /// run (the default), so it adds no noise.
+    /// the model as the `server/discover` `instructions`; empty when the check
+    /// did not run (the default), so it adds no noise.
     pub pcli2_status: crate::compat::Report,
+    /// Shared request/tool counters for `GET /metrics`.
+    pub metrics: Arc<Metrics>,
 }
 
 pub async fn run() -> Result<()> {

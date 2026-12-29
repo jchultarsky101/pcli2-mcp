@@ -12,7 +12,7 @@
 //! A missing binary is the only case that stops the start hard, because a server
 //! that wraps a CLI which isn't there cannot function. A below-minimum version or
 //! a missing anchor subcommand is reported to the operator (the log) and to the
-//! model (the `initialize` `instructions`), but does not by itself refuse the
+//! model (the `server/discover` `instructions`), but does not by itself refuse the
 //! start.
 
 use std::time::Duration;
@@ -79,7 +79,7 @@ pub const ANCHORS: [Anchor; 6] = [
 ///
 /// The derived default is the "not run" report: empty, and it renders no
 /// `instructions`, so a state built without a check (or with the check
-/// disabled) adds no noise to `initialize`.
+/// disabled) adds no noise to `server/discover`.
 #[derive(Clone, Default, Debug)]
 pub struct Report {
     /// The pcli2 executable that was resolved (`PCLI2_BIN`, or `pcli2`).
@@ -128,8 +128,8 @@ impl Report {
     }
 
     /// A concise, English description of the check for the model, suitable as the
-    /// `initialize` `instructions`. Returns empty when the check did not run, so
-    /// a bare or check-disabled `initialize` stays unchanged.
+    /// `server/discover` `instructions`. Returns empty when the check did not run,
+    /// so a bare or check-disabled `server/discover` stays unchanged.
     pub fn instructions(&self) -> String {
         if self.anchors.is_empty() {
             return String::new();
