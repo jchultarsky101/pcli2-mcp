@@ -1186,14 +1186,9 @@ pub static TOOLS: &[ToolSpec] = &[
     ),
     tool(
         "pcli2_asset_thumbnail",
-        "Fetches an asset's thumbnail image (`pcli2 asset thumbnail`) and returns an HTML snippet embedding it. `response_mode` 'url' (default) returns a short HTTP URL served by this MCP server, which is efficient for LLM context; 'data_url' embeds the PNG as a base64 data URI, which is self-contained but costs tens of thousands of tokens.",
+        "Fetches an asset's thumbnail image (`pcli2 asset thumbnail`) and returns it as native MCP image content (a base64 PNG `image` block).",
         &["asset", "thumbnail"],
-        &[
-            TENANT,
-            UUID,
-            PATH,
-            local("response_mode", "How to return the image: 'url' (default, recommended) or 'data_url'.").values(&["url", "data_url"]),
-        ],
+        &[TENANT, UUID, PATH],
         UUID_OR_PATH,
     ),
     // -- asset metadata ---------------------------------------------------------
@@ -1604,6 +1599,39 @@ pub fn api_request_is_read_only(args: &Value) -> bool {
 // JSON schema generation
 // ---------------------------------------------------------------------------
 
+/// A human-readable title for a tool, derived from its name: the `pcli2_`
+/// prefix is stripped and the remaining snake_case words are title-cased
+/// (`pcli2_asset_create` → `Asset Create`). Derived rather than hand-written so
+/// it can never drift from the 90-entry tool table.
+fn tool_title(name: &str) -> String {
+    let stripped = name.strip_prefix("pcli2_").unwrap_or(name);
+    stripped
+        .split('_')
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Tool annotations derived from [`is_mutation`]: read-only tools advertise
+/// themselves as non-destructive and idempotent; mutating tools are flagged
+/// destructive and non-idempotent. Every tool talks to the open world (the
+/// remote Physna tenant), so `openWorldHint` is always true.
+fn tool_annotations(name: &str) -> Value {
+    let mutation = is_mutation(name);
+    json!({
+        "readOnlyHint": !mutation,
+        "destructiveHint": mutation,
+        "idempotentHint": !mutation,
+        "openWorldHint": true,
+    })
+}
+
 pub fn schema(spec: &ToolSpec) -> Value {
     let mut properties = Map::new();
     for arg in spec.args {
@@ -1656,7 +1684,9 @@ pub fn schema(spec: &ToolSpec) -> Value {
 
     json!({
         "name": spec.name,
+        "title": tool_title(spec.name),
         "description": description,
+        "annotations": tool_annotations(spec.name),
         "inputSchema": {
             "type": "object",
             "properties": properties,
@@ -2420,7 +2450,7 @@ mod tests {
             ),
             (
                 "pcli2_asset_thumbnail",
-                json!({"path": "/A/p.stl", "response_mode": "data_url"}),
+                json!({"path": "/A/p.stl"}),
                 v(&["asset", "thumbnail", "--path", "/A/p.stl"]),
             ),
             (
@@ -2983,9 +3013,13 @@ mod tests {
         assert_eq!(s["inputSchema"]["required"], json!(["user_id"]));
 
         let s = schema(find_tool("pcli2_asset_thumbnail").unwrap());
-        assert_eq!(
-            s["inputSchema"]["properties"]["response_mode"]["enum"],
-            json!(["url", "data_url"])
+        assert_eq!(s["inputSchema"]["properties"]["path"]["type"], "string");
+        // The legacy `response_mode` argument is gone: the tool always returns
+        // native image content.
+        assert!(
+            s["inputSchema"]["properties"]
+                .get("response_mode")
+                .is_none()
         );
 
         // The generic API tool exposes a positional path and a repeatable body field.
@@ -3285,19 +3319,14 @@ mod tests {
 
     #[test]
     fn test_local_args_not_forwarded() {
+        // `tenant_name` is a server-side alias (a local arg); it is never
+        // forwarded to pcli2, while the real `name` argument is.
         assert_eq!(
             ok(
-                "pcli2_asset_thumbnail",
-                json!({"uuid": "u", "response_mode": "url"})
+                "pcli2_tenant_use",
+                json!({"name": "demo", "tenant_name": "ignored"})
             ),
-            v(&["asset", "thumbnail", "--uuid", "u"])
-        );
-        assert!(
-            err(
-                "pcli2_asset_thumbnail",
-                json!({"uuid": "u", "response_mode": "png"})
-            )
-            .contains("'response_mode'")
+            v(&["tenant", "use", "--name", "demo"])
         );
     }
 

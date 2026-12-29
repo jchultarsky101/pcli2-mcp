@@ -6,6 +6,35 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-28
+
+### Changed
+
+- **Breaking: migrated to the stateless MCP protocol revision 2026-07-28.** This server implements the modern stateless revision only; the legacy `initialize` handshake and any protocol-level session are gone. Breaking changes are accepted (single-client deployment).
+- Every `POST /mcp` request must carry the request-metadata headers `MCP-Protocol-Version` and `Mcp-Method` (plus `Mcp-Name` on `tools/call`), mirrored into the body's `params._meta`. A missing, malformed, or mismatched header is rejected with `400` and `-32020`; an unsupported protocol version is rejected with `400` and `-32022`, naming the supported version.
+- `tools/list` and the new `server/discover` carry caching hints (`ttlMs`, `cacheScope`); every result is stamped `resultType: "complete"`.
+- Tools now advertise a human-readable `title` and `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) derived from the tool table.
+- A `tools/call` whose pcli2 output is valid JSON also exposes it as `structuredContent`, while the serialized JSON stays in the text content for compatibility.
+- `pcli2_asset_thumbnail` returns native MCP `image` content (a base64 PNG block) instead of an HTML `<img>` wrapper; the `response_mode` argument is removed. Thumbnails are still cached on disk for the `/thumbnail/:cache_key` endpoint.
+- The startup self-check instructions are now surfaced via `server/discover` (previously `initialize`).
+
+### Added
+
+- A `server/discover` method reporting the server's identity, supported protocol versions, capabilities, and instructions.
+- `GET /ready` (readiness: the pcli2 binary is present) and `GET /metrics` (operational counters) endpoints; `GET /health` remains a bare liveness check.
+- In-process request, tool-call, and JSON-RPC-error counters exposed at `/metrics`.
+
+### Removed
+
+- The `initialize` method (legacy handshake), refused with `400` / `-32022 UnsupportedProtocolVersionError`.
+- The `ping` method, dropped by the 2026-07-28 revision; use `/health` and `/ready` for liveness and readiness.
+- `GET`/`DELETE` on `/mcp`, which are not supported and return `405`.
+- The thumbnail `response_mode` argument.
+
+### Fixed
+
+- An unknown method now returns `404` with `-32601 MethodNotFound` (previously `200`).
+
 ## [0.6.0] - 2026-12-21
 
 ### Added
