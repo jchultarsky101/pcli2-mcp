@@ -60,7 +60,7 @@ flowchart LR
 ### Designed for LLM ergonomics
 
 - **Thumbnails as native image content.** Image responses return a base64 PNG `image` block — the MCP-native way to carry an image — so clients render it directly instead of parsing an HTML wrapper. See [Thumbnail Cache](#thumbnail-cache).
-- **Granular tools with explicit arguments.** 30+ narrowly-scoped tools help models select the right operation and fill parameters reliably, instead of one mega-tool with a dozen optional flags.
+- **Granular tools with explicit arguments.** 90 narrowly-scoped tools help models select the right operation and fill parameters reliably, instead of one mega-tool with a dozen optional flags.
 - **Structured output.** CSV/JSON response formats keep results machine-readable for downstream reasoning.
 
 ## Quick Start

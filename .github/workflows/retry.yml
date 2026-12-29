@@ -1,0 +1,40 @@
+name: Retry without runner
+# GitHub cancels a job that waits 15 minutes without getting a hosted machine,
+# which macOS jobs hit often. Restart only those runs, at most three times.
+# workflow_run uses this file from main, whatever branch the failed run is on.
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt <= 3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      # The default branch, never the code of the run being restarted.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Restart the jobs that never got a machine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          retry=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" | jq -f .github/scripts/no_runner.jq)
+          if [[ "$retry" == true ]]; then
+            gh run rerun "$RUN_ID" --failed
+            echo "Restarted run $RUN_ID after attempt $ATTEMPT: no machine was assigned." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Left run $RUN_ID alone: a job failed on a machine." >> "$GITHUB_STEP_SUMMARY"
+          fi
