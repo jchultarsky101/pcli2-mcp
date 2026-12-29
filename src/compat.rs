@@ -93,6 +93,15 @@ pub struct Report {
 }
 
 impl Report {
+    /// The report for a disabled check: pcli2 is assumed present so the server
+    /// starts, and nothing is claimed about its version or subcommands.
+    pub fn skipped() -> Self {
+        Self {
+            present: true,
+            ..Self::default()
+        }
+    }
+
     /// Whether the detected version meets the minimum. A missing or unparseable
     /// version counts as *not* satisfied.
     pub fn supports_min(&self) -> bool {
@@ -346,6 +355,13 @@ mod tests {
         assert!(!r.supports_min());
         assert!(r.missing_anchors().is_empty());
         assert_eq!(r.version_string(), "unknown");
+    }
+
+    #[test]
+    fn skipped_report_is_present_and_quiet() {
+        let r = Report::skipped();
+        assert!(r.present);
+        assert!(r.instructions().is_empty());
     }
 
     #[test]

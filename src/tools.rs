@@ -1650,16 +1650,19 @@ pub fn schema(spec: &ToolSpec) -> Value {
                 prop.insert("type".into(), json!("integer"));
             }
             Kind::StrList => {
+                // An enum constrains each item. Placed beside `oneOf` it would
+                // reject every array.
+                let mut item = json!({ "type": "string" });
+                if !arg.enum_values.is_empty() {
+                    item["enum"] = json!(arg.enum_values);
+                }
                 prop.insert(
                     "oneOf".into(),
-                    json!([
-                        { "type": "string" },
-                        { "type": "array", "items": { "type": "string" } }
-                    ]),
+                    json!([item, { "type": "array", "items": item }]),
                 );
             }
         }
-        if !arg.enum_values.is_empty() {
+        if !arg.enum_values.is_empty() && arg.kind != Kind::StrList {
             prop.insert("enum".into(), json!(arg.enum_values));
         }
         if let Some((min, max)) = arg.range {
@@ -2896,6 +2899,16 @@ mod tests {
             ),
             ("pcli2_thumbnail_cache_cleanup", json!({}), v(&[])),
         ]
+    }
+
+    #[test]
+    fn test_list_enum_constrains_items_not_the_list() {
+        let s = schema(find_tool("pcli2_tenant_failures").unwrap());
+        let kind = &s["inputSchema"]["properties"]["kind"];
+        let values = json!(["asset", "report", "part-finder-report"]);
+        assert!(kind.get("enum").is_none());
+        assert_eq!(kind["oneOf"][0]["enum"], values);
+        assert_eq!(kind["oneOf"][1]["items"]["enum"], values);
     }
 
     #[test]
