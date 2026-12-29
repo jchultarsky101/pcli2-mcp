@@ -7,7 +7,7 @@ repository = "https://github.com/jchultarsky101/pcli2-mcp"
 
 [dependencies]
 anyhow = "1.0.100"
-axum = "0.7.9"
+axum = "0.8.9"
 base64 = "0.22.1"
 clap = "4.5.55"
 http = "1.1"
