@@ -21,6 +21,10 @@ fn main() {
         }
         _ => {}
     }
+    if env::var("PCLI2_TEST_WARN").as_deref() == Ok("1") {
+        eprintln!(r#"{{"level":"WARN","message":"further matches were not fetched"}}"#);
+        return println!("[]");
+    }
     if args.starts_with(&["asset".into(), "thumbnail".into()]) {
         let output = args.windows(2).find(|a| a[0] == "--output").unwrap();
         return fs::write(&output[1], b"\x89PNG\r\n\x1a\nmock").unwrap();
