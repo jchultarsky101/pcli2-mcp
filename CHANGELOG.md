@@ -6,6 +6,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
 ### Added
 
 - Tools accept `env` to run one call in another PCLI2 environment without changing the active one. The exceptions are the tools where it has no meaning: version, thumbnail cache cleanup, `pcli2_environment_*` and the config tools except `pcli2_config_validate`.
