@@ -6,6 +6,17 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-30
+
+### Added
+
+- `limit` on the geometric and part match tools for assets and folders keeps the highest-scoring matches and reports how many were left out.
+- `detail` on every match tool: `compact` (the new default) or `full`.
+
+### Changed
+
+- **Match results are compact by default.** They keep pcli2's structure and key names but return only each asset's `id` and `path`, the scores and any group. Metadata is included when `metadata` is set; until now it was always included. Pass `detail: "full"` for the previous output, including timestamps and comparison URLs.
+
 ## [0.8.0] - 2026-12-29
 
 ### Added
