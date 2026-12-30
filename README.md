@@ -453,7 +453,9 @@ Notes:
 - Boolean flags such as `headers`, `pretty`, `metadata`, `progress`, `dry_run` map to the pcli2 flag of the same name. Mutating tools accept `yes` to auto-confirm prompts.
 - File and directory arguments (`input`, `output`, `checkpoint`) refer to the filesystem of the host running `pcli2-mcp`.
 - Output is **JSON by default** (`PCLI2_FORMAT=json` is set for every pcli2 call). Pass `format` as `"json"` (the default), `"csv"`, or — where the command supports it — `"tree"`/`"table"`/`"xls"`/`"xlsx"` to change it. For LLM work, keep it JSON.
-- Argument values are validated (required keys, enums, numeric ranges) before pcli2 is spawned; violations return a JSON-RPC error without running anything.
+- Argument values are validated (required keys, enums, numeric ranges) before pcli2 is spawned, and unknown arguments are refused. Violations return an `isError` result without running anything.
+- Pass `env` to run one call in another PCLI2 environment, as listed by `pcli2_environment_list`. The active environment does not change. Tools where it has no meaning, such as `pcli2_environment_*`, do not take it.
+- When pcli2 succeeds with warnings, they follow the output as a second text block and the result has no `structuredContent`. Read them: a warning can mean the list is incomplete.
 
 | Tool | PCLI2 Command | Required Arguments |
 | --- | --- | --- |

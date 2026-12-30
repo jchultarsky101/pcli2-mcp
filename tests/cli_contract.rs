@@ -58,7 +58,7 @@ async fn cli_contract() {
                 text.split_whitespace().find(|word| word.starts_with("--"))
             })
             .collect();
-        for arg in spec.args.iter().filter(|a| !a.flag.is_empty()) {
+        for arg in spec.all_args().filter(|a| !a.flag.is_empty()) {
             // Only the CLI-to-tool direction applies before an option was added.
             let since = match (spec.name, arg.flag) {
                 ("pcli2_asset_metadata_inference", "--dry-run") => (2, 9, 0),

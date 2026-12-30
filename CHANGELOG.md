@@ -6,6 +6,20 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
+### Added
+
+- Tools accept `env` to run one call in another PCLI2 environment without changing the active one. The exceptions are the tools where it has no meaning: version, thumbnail cache cleanup, `pcli2_environment_*` and the config tools except `pcli2_config_validate`.
+
+### Changed
+
+- **Unknown arguments are refused.** They were silently ignored, so a call could answer a different question than the one asked. The error names the unknown arguments and lists the accepted ones, and schemas now set `additionalProperties: false`.
+
+### Fixed
+
+- Warnings pcli2 writes on a successful run, such as a match list cut off at its limit, now reach the client as a second text block. Such results omit `structuredContent`, because clients that prefer it would not show the warning.
+
 ## [0.7.1] - 2026-12-29
 
 ### Added

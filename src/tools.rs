@@ -119,6 +119,27 @@ pub struct ToolSpec {
     pub one_of: &'static [&'static [&'static str]],
 }
 
+impl ToolSpec {
+    /// Whether the tool takes `env`: every pcli2 command does, except those that
+    /// never use the selected environment. `pcli2_environment_*` name theirs.
+    pub fn accepts_env(&self) -> bool {
+        !matches!(
+            self.name,
+            "pcli2_version"
+                | "pcli2_thumbnail_cache_cleanup"
+                | "pcli2_config_get"
+                | "pcli2_config_get_path"
+                | "pcli2_config_export"
+                | "pcli2_config_import"
+        ) && !self.name.starts_with("pcli2_environment_")
+    }
+
+    /// The tool's own arguments, then `env` where accepted.
+    pub fn all_args(&self) -> impl Iterator<Item = &ArgSpec> {
+        self.args.iter().chain(self.accepts_env().then_some(&ENV))
+    }
+}
+
 const fn tool(
     name: &'static str,
     description: &'static str,
@@ -143,6 +164,13 @@ const TENANT: ArgSpec = string(
     "tenant",
     "--tenant",
     "Tenant ID or alias. Defaults to the active tenant.",
+);
+/// pcli2's global `--env`. Offered by every tool that [`accepts_env`], so it is
+/// added by [`ToolSpec::all_args`] instead of being repeated in the table.
+const ENV: ArgSpec = string(
+    "env",
+    "--env",
+    "Environment for this call only. Defaults to the active environment.",
 );
 const HEADERS: ArgSpec = flag(
     "headers",
@@ -1634,7 +1662,7 @@ fn tool_annotations(name: &str) -> Value {
 
 pub fn schema(spec: &ToolSpec) -> Value {
     let mut properties = Map::new();
-    for arg in spec.args {
+    for arg in spec.all_args() {
         let mut prop = Map::new();
         match arg.kind {
             Kind::Flag => {
@@ -1693,7 +1721,8 @@ pub fn schema(spec: &ToolSpec) -> Value {
         "inputSchema": {
             "type": "object",
             "properties": properties,
-            "required": required
+            "required": required,
+            "additionalProperties": false
         }
     })
 }
@@ -1720,6 +1749,62 @@ fn is_present(value: Option<&Value>) -> bool {
     }
 }
 
+/// Refuses arguments the tool does not have. Dropping one silently would answer a
+/// different question than the caller asked. A null value counts as absent.
+pub fn check_known_args(spec: &ToolSpec, args: &Value) -> Result<(), String> {
+    let Value::Object(obj) = args else {
+        return Ok(());
+    };
+    let unknown: Vec<String> = obj
+        .iter()
+        .filter(|(key, value)| !value.is_null() && !spec.all_args().any(|arg| arg.key == *key))
+        .map(|(key, _)| format!("'{key}'"))
+        .collect();
+    if unknown.is_empty() {
+        return Ok(());
+    }
+    let accepted: Vec<&str> = spec.all_args().map(|arg| arg.key).collect();
+    Err(format!(
+        "Unknown argument for {}: {}. Nothing was run. {}",
+        spec.name,
+        unknown.join(", "),
+        if accepted.is_empty() {
+            "This tool takes no arguments.".to_string()
+        } else {
+            format!("Accepted arguments: {}.", accepted.join(", "))
+        }
+    ))
+}
+
+/// Resolves the original combined `pcli2` tool to the folder or asset listing its
+/// `resource` picks, with the arguments that tool takes.
+pub fn resolve_legacy_list(mut args: Value) -> Result<(&'static ToolSpec, Value), String> {
+    let legacy = find_tool("pcli2").expect("legacy tool exists");
+    check_known_args(legacy, &args)?;
+    let resource = args
+        .get("resource")
+        .and_then(Value::as_str)
+        .unwrap_or("folder")
+        .to_string();
+    let delegate = match resource.as_str() {
+        "folder" => "pcli2_folder_list",
+        "asset" => "pcli2_asset_list",
+        other => {
+            return Err(format!(
+                "Invalid argument 'resource': '{other}' is not one of folder, asset"
+            ));
+        }
+    };
+    if let Some(obj) = args.as_object_mut() {
+        obj.remove("resource");
+        // Only asset listing has `recursive`; an explicit false asks for nothing.
+        if resource == "folder" && obj.get("recursive") == Some(&Value::Bool(false)) {
+            obj.remove("recursive");
+        }
+    }
+    Ok((find_tool(delegate).expect("delegate tool exists"), args))
+}
+
 /// Builds the pcli2 argv (without the executable) for a tool invocation.
 pub fn build_args(spec: &ToolSpec, args: &Value) -> Result<Vec<String>, String> {
     let empty = Map::new();
@@ -1728,6 +1813,7 @@ pub fn build_args(spec: &ToolSpec, args: &Value) -> Result<Vec<String>, String> 
         Value::Null => &empty,
         _ => return Err("Tool arguments must be a JSON object".to_string()),
     };
+    check_known_args(spec, args)?;
 
     for arg in spec.args {
         if arg.required && !is_present(obj.get(arg.key)) {
@@ -1744,7 +1830,7 @@ pub fn build_args(spec: &ToolSpec, args: &Value) -> Result<Vec<String>, String> 
     }
 
     let mut out: Vec<String> = spec.command.iter().map(|s| s.to_string()).collect();
-    for arg in spec.args {
+    for arg in spec.all_args() {
         let value = obj.get(arg.key);
         if !is_present(value) {
             continue;
@@ -2931,10 +3017,10 @@ mod tests {
         for (name, args, expected) in cases() {
             let spec = find_tool(name).unwrap();
             // The legacy combined tool delegates to the asset/folder list specs.
-            let spec = if name == "pcli2" {
-                find_tool("pcli2_asset_list").unwrap()
+            let (spec, args) = if name == "pcli2" {
+                resolve_legacy_list(args).unwrap()
             } else {
-                spec
+                (spec, args)
             };
             let actual = build_args(spec, &args).unwrap_or_else(|e| panic!("{}: {}", name, e));
             assert_eq!(actual, expected, "argv mismatch for {}", name);
@@ -2954,7 +3040,7 @@ mod tests {
     fn test_arg_keys_unique_per_tool() {
         for spec in TOOLS {
             let mut seen = HashSet::new();
-            for arg in spec.args {
+            for arg in spec.all_args() {
                 assert!(
                     seen.insert(arg.key),
                     "{} has duplicate arg {}",
@@ -2982,7 +3068,7 @@ mod tests {
             assert_eq!(s["name"], spec.name);
             assert!(s["description"].as_str().unwrap().len() > 10);
             let props = s["inputSchema"]["properties"].as_object().unwrap();
-            assert_eq!(props.len(), spec.args.len());
+            assert_eq!(props.len(), spec.all_args().count());
             for key in s["inputSchema"]["required"].as_array().unwrap() {
                 assert!(props.contains_key(key.as_str().unwrap()));
             }
@@ -3306,15 +3392,57 @@ mod tests {
     }
 
     #[test]
-    fn test_false_flags_and_unknown_keys_ignored() {
+    fn test_false_flags_and_nulls_ignored() {
         assert_eq!(
             ok(
                 "pcli2_tenant_list",
-                json!({"pretty": false, "bogus": 1, "headers": null})
+                json!({"pretty": false, "headers": null, "bogus": null})
             ),
             v(&["tenant", "list"])
         );
         assert_eq!(ok("pcli2_tenant_list", Value::Null), v(&["tenant", "list"]));
+    }
+
+    #[test]
+    fn test_unknown_arguments_are_refused() {
+        let message = err(
+            "pcli2_folder_geometric_match",
+            json!({"folder_path": "/A", "colums": "path", "zone": false}),
+        );
+        assert!(message.contains("'colums', 'zone'"), "{message}");
+        assert!(message.contains("folder_path"), "{message}");
+        let message = err("pcli2_version", json!({"env": "staging"}));
+        assert!(message.contains("takes no arguments"), "{message}");
+    }
+
+    #[test]
+    fn test_legacy_list_recursive_is_asset_only() {
+        let run = |args| resolve_legacy_list(args).and_then(|(spec, args)| build_args(spec, &args));
+        assert_eq!(
+            run(json!({"recursive": false, "env": "staging"})).unwrap(),
+            v(&["folder", "list", "--env", "staging"])
+        );
+        assert!(run(json!({"recursive": true})).is_err());
+        assert!(run(json!({"resource": "asset", "bogus": 1})).is_err());
+    }
+
+    #[test]
+    fn test_env_is_forwarded_where_accepted() {
+        assert_eq!(
+            ok("pcli2_folder_list", json!({"env": "staging"})),
+            v(&["folder", "list", "--env", "staging"])
+        );
+        for spec in TOOLS {
+            let s = schema(spec);
+            assert_eq!(s["inputSchema"]["additionalProperties"], false);
+            assert_eq!(
+                s["inputSchema"]["properties"].get("env").is_some(),
+                spec.accepts_env(),
+                "{}",
+                spec.name
+            );
+        }
+        assert!(!find_tool("pcli2_environment_use").unwrap().accepts_env());
     }
 
     #[test]

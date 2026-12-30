@@ -685,6 +685,28 @@ async fn call_tool_reports_pcli2_failure() {
 }
 
 #[tokio::test]
+async fn successful_call_reports_pcli2_warnings() {
+    let _lock = test_env_lock().lock().await;
+    let script_path = make_mock_pcli2();
+    let _guard = EnvVarGuard::set(PCLI2_BIN_ENV, script_path.to_string_lossy().as_ref());
+    let _warn = EnvVarGuard::set("PCLI2_TEST_WARN", "1");
+
+    let result = call_tool(
+        json!({"name": "pcli2_folder_visual_match", "arguments": {"folder_path": "/a"}}),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["content"][0]["text"], "[]");
+    let warning = result["content"][1]["text"].as_str().unwrap();
+    assert!(
+        warning.contains("further matches were not fetched"),
+        "{warning}"
+    );
+    assert!(result.get("structuredContent").is_none());
+}
+
+#[tokio::test]
 async fn asset_thumbnail_returns_native_image_content() {
     let _lock = test_env_lock().lock().await;
     let script_path = make_mock_pcli2();

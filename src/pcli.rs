@@ -13,13 +13,17 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::io::{AsyncRead, AsyncReadExt};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::thumbnail::ThumbnailCache;
-use crate::tools::{TOOLS, ToolSpec, build_args, find_tool, schema};
+use crate::tools::{
+    TOOLS, ToolSpec, build_args, check_known_args, find_tool, resolve_legacy_list, schema,
+};
 
 pub const PCLI2_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 pub const MAX_PCLI2_OUTPUT_BYTES: usize = 200 * 1024 * 1024;
+/// Warnings shown per result. A folder match can warn once per asset.
+const MAX_WARNINGS: usize = 20;
 pub const PCLI2_BIN_ENV: &str = "PCLI2_BIN";
 
 /// Environment applied to every pcli2 child process so it behaves well when
@@ -112,10 +116,12 @@ pub async fn call_tool(
     match name {
         TOOL_LEGACY_LIST => tool_result(run_legacy_list(args).await?),
         TOOL_ASSET_THUMBNAIL => {
-            let bytes = run_asset_thumbnail(args, thumbnail_cache).await?;
-            Ok(image_result(&bytes))
+            let (bytes, warnings) = run_asset_thumbnail(args, thumbnail_cache).await?;
+            Ok(with_warnings(image_result(&bytes), &warnings))
         }
         TOOL_THUMBNAIL_CACHE_CLEANUP => {
+            let spec = find_tool(name).expect("cleanup tool exists");
+            check_known_args(spec, &args)?;
             let Some(cache) = thumbnail_cache else {
                 return text_result("Thumbnail cache is not available".to_string());
             };
@@ -135,7 +141,16 @@ pub async fn call_tool(
 /// A text tool result. When the pcli2 output is valid JSON it is also exposed
 /// as `structuredContent`, so clients can consume it structurally, while the
 /// serialized JSON stays in the text content for compatibility.
-fn tool_result(text: String) -> Result<Value, String> {
+///
+/// pcli2 warnings follow as a second text block. They can change what the result
+/// means (a match list cut off at its limit), and clients that prefer
+/// `structuredContent` do not show the text blocks, so it is left out when there
+/// are warnings.
+fn tool_result(output: Output) -> Result<Value, String> {
+    let Output {
+        stdout: text,
+        warnings,
+    } = output;
     let mut result = json!({
         "content": [{
             "type": "text",
@@ -143,12 +158,35 @@ fn tool_result(text: String) -> Result<Value, String> {
         }]
     });
     // `text` was moved into the `json!` above; read it back out to parse.
-    if let Some(text) = result["content"][0]["text"].as_str()
+    if warnings.is_empty()
+        && let Some(text) = result["content"][0]["text"].as_str()
         && let Ok(parsed) = serde_json::from_str::<Value>(text)
     {
         result["structuredContent"] = parsed;
     }
-    Ok(result)
+    Ok(with_warnings(result, &warnings))
+}
+
+/// Appends pcli2's warnings, if any, to a tool result as one text block.
+fn with_warnings(mut result: Value, warnings: &[String]) -> Value {
+    if warnings.is_empty() {
+        return result;
+    }
+    let mut text = String::from("pcli2 succeeded with warnings:");
+    for warning in warnings.iter().take(MAX_WARNINGS) {
+        text.push_str("\n- ");
+        text.push_str(warning);
+    }
+    if warnings.len() > MAX_WARNINGS {
+        text.push_str(&format!(
+            "\n- ... and {} more warnings",
+            warnings.len() - MAX_WARNINGS
+        ));
+    }
+    if let Some(content) = result["content"].as_array_mut() {
+        content.push(json!({ "type": "text", "text": text }));
+    }
+    result
 }
 
 /// Native MCP image content: the thumbnail as a base64 PNG `image` block.
@@ -191,7 +229,7 @@ fn label_for(spec: &ToolSpec) -> String {
     }
 }
 
-async fn run_spec(spec: &ToolSpec, args: &Value) -> Result<String, String> {
+async fn run_spec(spec: &ToolSpec, args: &Value) -> Result<Output, String> {
     let argv = build_args(spec, args)?;
     // Login credentials are local schema fields. Never infer them from
     // flattened argv, where an argument value can look like a flag.
@@ -206,29 +244,15 @@ async fn run_spec(spec: &ToolSpec, args: &Value) -> Result<String, String> {
 }
 
 /// The original combined `pcli2` tool: `resource` picks folder or asset listing.
-async fn run_legacy_list(args: Value) -> Result<String, String> {
-    let resource = args
-        .get("resource")
-        .and_then(|v| v.as_str())
-        .unwrap_or("folder");
-    let delegate = match resource {
-        "folder" => "pcli2_folder_list",
-        "asset" => "pcli2_asset_list",
-        other => {
-            return Err(format!(
-                "Invalid argument 'resource': '{}' is not one of folder, asset",
-                other
-            ));
-        }
-    };
-    let spec = find_tool(delegate).expect("delegate tool exists");
+async fn run_legacy_list(args: Value) -> Result<Output, String> {
+    let (spec, args) = resolve_legacy_list(args)?;
     run_spec(spec, &args).await
 }
 
 async fn run_asset_thumbnail(
     args: Value,
     thumbnail_cache: Option<&ThumbnailCache>,
-) -> Result<Vec<u8>, String> {
+) -> Result<(Vec<u8>, Vec<String>), String> {
     let spec = find_tool(TOOL_ASSET_THUMBNAIL).expect("thumbnail tool exists");
     let mut argv = build_args(spec, &args)?;
     let temp_path = temp_thumbnail_path()?;
@@ -237,7 +261,7 @@ async fn run_asset_thumbnail(
         .ok_or_else(|| "Failed to build temporary thumbnail path".to_string())?;
     argv.push("--output".to_string());
     argv.push(temp_path_str.to_string());
-    run_pcli2_command(argv, &label_for(spec)).await?;
+    let output = execute_command(argv, &label_for(spec), Vec::new()).await?;
 
     let bytes_result =
         fs::read(&temp_path).map_err(|err| format!("Failed to read thumbnail output: {}", err));
@@ -261,7 +285,7 @@ async fn run_asset_thumbnail(
         }
     }
 
-    Ok(bytes)
+    Ok((bytes, output.warnings))
 }
 
 fn temp_thumbnail_path() -> Result<PathBuf, String> {
@@ -281,12 +305,14 @@ fn temp_thumbnail_path() -> Result<PathBuf, String> {
 
 pub async fn run_pcli2_tenant_list(args: Value) -> Result<String, String> {
     let spec = find_tool("pcli2_tenant_list").expect("tenant list tool exists");
-    run_spec(spec, &args).await
+    run_spec(spec, &args).await.map(|output| output.stdout)
 }
 
 pub async fn run_pcli2_version() -> Result<String, String> {
     let spec = find_tool("pcli2_version").expect("version tool exists");
-    run_spec(spec, &Value::Null).await
+    run_spec(spec, &Value::Null)
+        .await
+        .map(|output| output.stdout)
 }
 
 // ---------------------------------------------------------------------------
@@ -369,14 +395,42 @@ pub async fn run_pcli2_command(cmd_args: Vec<String>, label: &str) -> Result<Str
     // Forward credential secrets to the child via the environment and drop them
     // from argv, so they never reach a process list or the execution log below.
     let (cmd_args, secret_env) = forward_secrets(&cmd_args);
-    execute_command(cmd_args, label, secret_env).await
+    execute_command(cmd_args, label, secret_env)
+        .await
+        .map(|output| output.stdout)
+}
+
+/// What a successful pcli2 run produced.
+struct Output {
+    stdout: String,
+    /// Warnings and non-fatal errors pcli2 wrote to stderr.
+    warnings: Vec<String>,
+}
+
+/// The warnings in a successful run's stderr. pcli2 writes one JSON object per
+/// line there (`PCLI2_ERROR_FORMAT=json`); progress bars, statistics and
+/// info-level lines are not warnings and are skipped.
+fn warnings_from(stderr: &str) -> Vec<String> {
+    stderr
+        .lines()
+        .filter_map(|line| {
+            // A progress bar redraws with carriage returns on the same line.
+            let line = line.rsplit('\r').next().unwrap_or(line).trim();
+            let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(line) else {
+                return None;
+            };
+            let level = obj.get("level")?.as_str()?;
+            matches!(level, "WARN" | "ERROR")
+                .then(|| obj.get("message")?.as_str().map(str::to_string))?
+        })
+        .collect()
 }
 
 async fn execute_command(
     cmd_args: Vec<String>,
     label: &str,
     secret_env: Vec<(&str, String)>,
-) -> Result<String, String> {
+) -> Result<Output, String> {
     let rendered = cmd_args
         .iter()
         .map(|arg| shell_escape_arg(arg))
@@ -444,7 +498,14 @@ async fn execute_command(
     let stderr = String::from_utf8_lossy(&stderr);
 
     if status.success() {
-        Ok(stdout.trim_end().to_string())
+        let warnings = warnings_from(&stderr);
+        for warning in &warnings {
+            warn!("{label}: {warning}");
+        }
+        Ok(Output {
+            stdout: stdout.trim_end().to_string(),
+            warnings,
+        })
     } else {
         let code = status
             .code()
@@ -472,6 +533,38 @@ pub fn pcli2_executable() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_warnings_from_keeps_only_warnings() {
+        let stderr = concat!(
+            "[1/2] matching\r{\"level\":\"WARN\",\"message\":\"limit reached\"}\n",
+            "{\"level\":\"INFO\",\"message\":\"loaded\"}\n",
+            "[2/2] done\n",
+            "{\"level\":\"ERROR\",\"message\":\"one asset failed\"}\n",
+        );
+        assert_eq!(
+            warnings_from(stderr),
+            vec!["limit reached", "one asset failed"]
+        );
+    }
+
+    #[test]
+    fn test_tool_result_with_warnings() {
+        let output = |warnings: Vec<String>| Output {
+            stdout: "[1]".to_string(),
+            warnings,
+        };
+        let clean = tool_result(output(vec![])).unwrap();
+        assert_eq!(clean["structuredContent"], json!([1]));
+        assert_eq!(clean["content"].as_array().unwrap().len(), 1);
+
+        let many = (0..25).map(|i| format!("w{i}")).collect();
+        let warned = tool_result(output(many)).unwrap();
+        assert!(warned.get("structuredContent").is_none());
+        assert_eq!(warned["content"][0]["text"], "[1]");
+        let text = warned["content"][1]["text"].as_str().unwrap();
+        assert!(text.contains("- w19\n- ... and 5 more warnings"), "{text}");
+    }
 
     #[test]
     fn test_shell_escape_arg() {
