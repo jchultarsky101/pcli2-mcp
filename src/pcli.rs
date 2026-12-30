@@ -15,6 +15,7 @@ use std::{
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tracing::{debug, info, warn};
 
+use crate::compact;
 use crate::thumbnail::ThumbnailCache;
 use crate::tools::{
     TOOLS, ToolSpec, build_args, check_known_args, find_tool, resolve_legacy_list, schema,
@@ -133,7 +134,15 @@ pub async fn call_tool(
         _ => {
             let spec = find_tool(name).ok_or_else(|| format!("Unknown tool '{}'", name))?;
             let args = normalize_args(spec, args);
-            tool_result(run_spec(spec, &args).await?)
+            if !spec.returns_matches() {
+                return tool_result(run_spec(spec, &args).await?);
+            }
+            let options = compact::Options::from_args(&args, spec.server_limit())?;
+            let mut output = run_spec(spec, &args).await?;
+            let (stdout, note) = options.apply(output.stdout);
+            output.stdout = stdout;
+            output.warnings.splice(0..0, note);
+            tool_result(output)
         }
     }
 }
@@ -172,7 +181,7 @@ fn with_warnings(mut result: Value, warnings: &[String]) -> Value {
     if warnings.is_empty() {
         return result;
     }
-    let mut text = String::from("pcli2 succeeded with warnings:");
+    let mut text = String::from("Completed with warnings:");
     for warning in warnings.iter().take(MAX_WARNINGS) {
         text.push_str("\n- ");
         text.push_str(warning);
