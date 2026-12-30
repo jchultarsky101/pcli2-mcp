@@ -6,6 +6,8 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-30
+
 ### Added
 
 - `limit` on the geometric and part match tools for assets and folders keeps the highest-scoring matches and reports how many were left out.
