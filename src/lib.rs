@@ -1,4 +1,5 @@
 pub mod cli;
+pub mod compact;
 pub mod compat;
 pub mod error;
 pub mod mcp;

@@ -24,6 +24,8 @@ pub enum Kind {
     Positional,
     /// Present in the schema only; handled by the server, never forwarded to pcli2.
     Local,
+    /// Like [`Kind::Local`], for an unsigned integer.
+    LocalInt,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -120,6 +122,16 @@ pub struct ToolSpec {
 }
 
 impl ToolSpec {
+    /// Whether the tool returns match rows the server can trim.
+    pub fn returns_matches(&self) -> bool {
+        self.args.iter().any(|arg| arg.key == DETAIL.key)
+    }
+
+    /// Whether the server, not pcli2, applies the tool's `limit`.
+    pub fn server_limit(&self) -> bool {
+        self.args.iter().any(|arg| arg.kind == Kind::LocalInt)
+    }
+
     /// Whether the tool takes `env`: every pcli2 command does, except those that
     /// never use the selected environment. `pcli2_environment_*` name theirs.
     pub fn accepts_env(&self) -> bool {
@@ -164,6 +176,19 @@ const TENANT: ArgSpec = string(
     "tenant",
     "--tenant",
     "Tenant ID or alias. Defaults to the active tenant.",
+);
+/// How much of each match the server returns. See [`crate::compact`].
+const DETAIL: ArgSpec = local(
+    "detail",
+    "compact (default): id, path and scores only. full: every pcli2 field, including timestamps, metadata and comparison URLs; much larger. JSON only.",
+)
+.values(&["compact", "full"]);
+/// `limit` for match commands that have none in pcli2.
+const SERVER_LIMIT: ArgSpec = ArgSpec::new(
+    "limit",
+    "",
+    Kind::LocalInt,
+    "Keep only this many matches, the highest-scoring ones. The result says how many were left out. Default: all. JSON only.",
 );
 /// pcli2's global `--env`. Offered by every tool that [`accepts_env`], so it is
 /// added by [`ToolSpec::all_args`] instead of being repeated in the table.
@@ -893,7 +918,7 @@ pub static TOOLS: &[ToolSpec] = &[
             string("output", "--output", "Output file path, used with format=xls/xlsx. Default match_report.xlsx."),
             CONCURRENT,
             CHECKPOINT,
-            PROGRESS,
+            PROGRESS, DETAIL, SERVER_LIMIT,
         ],
         FOLDER_UUID_OR_PATH,
     ),
@@ -913,7 +938,7 @@ pub static TOOLS: &[ToolSpec] = &[
             FORMAT_JC,
             CONCURRENT,
             CHECKPOINT,
-            PROGRESS,
+            PROGRESS, DETAIL, SERVER_LIMIT,
         ],
         FOLDER_UUID_OR_PATH,
     ),
@@ -934,7 +959,7 @@ pub static TOOLS: &[ToolSpec] = &[
             FORMAT_JC,
             CONCURRENT,
             CHECKPOINT,
-            PROGRESS,
+            PROGRESS, DETAIL,
         ],
         FOLDER_UUID_OR_PATH,
     ),
@@ -1098,28 +1123,28 @@ pub static TOOLS: &[ToolSpec] = &[
         "pcli2_asset_geometric_match",
         "Finds geometrically similar assets for a reference asset (`pcli2 asset geometric-match`).",
         &["asset", "geometric-match"],
-        &[TENANT, UUID, PATH, THRESHOLD, HEADERS, METADATA, PRETTY, FORMAT_TABLE],
+        &[TENANT, UUID, PATH, THRESHOLD, HEADERS, METADATA, PRETTY, FORMAT_TABLE, DETAIL, SERVER_LIMIT],
         UUID_OR_PATH,
     ),
     tool(
         "pcli2_geometric_match",
         "Alias of pcli2_asset_geometric_match, kept for backward compatibility (`pcli2 asset geometric-match`).",
         &["asset", "geometric-match"],
-        &[TENANT, UUID, PATH, THRESHOLD, HEADERS, METADATA, PRETTY, FORMAT_TABLE],
+        &[TENANT, UUID, PATH, THRESHOLD, HEADERS, METADATA, PRETTY, FORMAT_TABLE, DETAIL, SERVER_LIMIT],
         UUID_OR_PATH,
     ),
     tool(
         "pcli2_asset_part_match",
         "Finds assemblies or parts matching a reference asset using the part search algorithm (`pcli2 asset part-match`).",
         &["asset", "part-match"],
-        &[TENANT, UUID, PATH, THRESHOLD, HEADERS, METADATA, PRETTY, FORMAT_TABLE],
+        &[TENANT, UUID, PATH, THRESHOLD, HEADERS, METADATA, PRETTY, FORMAT_TABLE, DETAIL, SERVER_LIMIT],
         UUID_OR_PATH,
     ),
     tool(
         "pcli2_asset_visual_match",
         "Finds visually similar assets for a reference asset (`pcli2 asset visual-match`).",
         &["asset", "visual-match"],
-        &[TENANT, UUID, PATH, LIMIT_100, SIZE_THRESHOLD, HEADERS, METADATA, PRETTY, FORMAT_TABLE],
+        &[TENANT, UUID, PATH, LIMIT_100, SIZE_THRESHOLD, HEADERS, METADATA, PRETTY, FORMAT_TABLE, DETAIL],
         UUID_OR_PATH,
     ),
     tool(
@@ -1134,7 +1159,7 @@ pub static TOOLS: &[ToolSpec] = &[
             HEADERS,
             METADATA,
             PRETTY,
-            FORMAT_TABLE,
+            FORMAT_TABLE, DETAIL,
         ],
         &[],
     ),
@@ -1478,7 +1503,7 @@ pub static TOOLS: &[ToolSpec] = &[
             THRESHOLD,
             FORMAT_TABLE,
             PRETTY,
-            HEADERS,
+            HEADERS, DETAIL,
         ],
         UUID_OR_PATH,
     ),
@@ -1495,7 +1520,7 @@ pub static TOOLS: &[ToolSpec] = &[
             THRESHOLD,
             FORMAT_TABLE,
             PRETTY,
-            HEADERS,
+            HEADERS, DETAIL,
         ],
         UUID_OR_PATH,
     ),
@@ -1512,7 +1537,7 @@ pub static TOOLS: &[ToolSpec] = &[
             SIZE_THRESHOLD,
             FORMAT_TABLE,
             PRETTY,
-            HEADERS,
+            HEADERS, DETAIL,
         ],
         UUID_OR_PATH,
     ),
@@ -1674,7 +1699,7 @@ pub fn schema(spec: &ToolSpec) -> Value {
             Kind::Num => {
                 prop.insert("type".into(), json!("number"));
             }
-            Kind::Int => {
+            Kind::Int | Kind::LocalInt => {
                 prop.insert("type".into(), json!("integer"));
             }
             Kind::StrList => {
@@ -1841,6 +1866,9 @@ pub fn build_args(spec: &ToolSpec, args: &Value) -> Result<Vec<String>, String> 
                 let text = parse_string(arg.key, value)?;
                 check_enum(arg, &text)?;
             }
+            Kind::LocalInt => {
+                parse_u64(arg.key, value)?;
+            }
             Kind::Flag => {
                 if parse_bool(arg.key, value)? {
                     out.push(arg.flag.to_string());
@@ -1905,7 +1933,7 @@ fn check_range(arg: &ArgSpec, number: f64) -> Result<(), String> {
     Ok(())
 }
 
-fn parse_bool(key: &str, value: &Value) -> Result<bool, String> {
+pub(crate) fn parse_bool(key: &str, value: &Value) -> Result<bool, String> {
     match value {
         Value::Bool(b) => Ok(*b),
         Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
@@ -1938,7 +1966,7 @@ fn parse_f64(key: &str, value: &Value) -> Result<f64, String> {
         .ok_or_else(|| format!("Invalid argument '{}': expected a number", key))
 }
 
-fn parse_u64(key: &str, value: &Value) -> Result<u64, String> {
+pub(crate) fn parse_u64(key: &str, value: &Value) -> Result<u64, String> {
     let parsed = match value {
         Value::Number(n) => n.as_u64().or_else(|| {
             n.as_f64()
